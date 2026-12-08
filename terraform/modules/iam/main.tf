@@ -103,6 +103,10 @@ resource "aws_iam_openid_connect_provider" "github_actions" {
 
 locals {
   github_oidc_provider_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github_actions[0].arn : var.github_oidc_provider_arn
+  infra_owner              = split("/", var.github_repository)[0]
+  infra_repo               = split("/", var.github_repository)[1]
+  app_owner                = split("/", var.github_app_repository)[0]
+  app_repo                 = split("/", var.github_app_repository)[1]
 }
 
 # 4. GitHub Actions DEV Role (NT548-APP:dev)
@@ -124,7 +128,9 @@ resource "aws_iam_role" "gha_dev" {
         StringLike = {
           "token.actions.githubusercontent.com:sub" = [
             "repo:${var.github_app_repository}:ref:refs/heads/dev",
-            "repo:${var.github_app_repository}:environment:dev"
+            "repo:${var.github_app_repository}:environment:dev",
+            "repo:${local.app_owner}@*/${local.app_repo}@*:ref:refs/heads/dev",
+            "repo:${local.app_owner}@*/${local.app_repo}@*:environment:dev"
           ]
         }
       }
@@ -223,7 +229,9 @@ resource "aws_iam_role" "gha_prod_app" {
         StringLike = {
           "token.actions.githubusercontent.com:sub" = [
             "repo:${var.github_app_repository}:ref:refs/heads/main",
-            "repo:${var.github_app_repository}:environment:prod-app"
+            "repo:${var.github_app_repository}:environment:prod-app",
+            "repo:${local.app_owner}@*/${local.app_repo}@*:ref:refs/heads/main",
+            "repo:${local.app_owner}@*/${local.app_repo}@*:environment:prod-app"
           ]
         }
       }
@@ -338,7 +346,9 @@ resource "aws_iam_role" "gha_prod_infra" {
         StringLike = {
           "token.actions.githubusercontent.com:sub" = [
             "repo:${var.github_repository}:ref:refs/heads/main",
-            "repo:${var.github_repository}:environment:prod-infra"
+            "repo:${var.github_repository}:environment:prod-infra",
+            "repo:${local.infra_owner}@*/${local.infra_repo}@*:ref:refs/heads/main",
+            "repo:${local.infra_owner}@*/${local.infra_repo}@*:environment:prod-infra"
           ]
         }
       }
