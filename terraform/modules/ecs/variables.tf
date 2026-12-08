@@ -31,7 +31,13 @@ variable "task_role_arn" {
 
 variable "frontend_api_host" {
   type        = string
-  description = "Shared ALB DNS name used by the frontend fallback reverse proxy in ECS"
+  description = "Shared ALB DNS name or custom domain used by the frontend fallback reverse proxy in ECS"
+}
+
+variable "frontend_api_scheme" {
+  type        = string
+  description = "URL scheme (http or https) used by order service when calling user/product APIs"
+  default     = "http"
 }
 
 variable "app_secret_arn" {
@@ -98,4 +104,10 @@ variable "observability_image" {
   type        = string
   description = "ADOT collector image with traces and metrics pipelines"
   default     = "public.ecr.aws/aws-observability/aws-otel-collector:v0.50.0"
+}
+
+variable "observability_config_path" {
+  type        = string
+  description = "Config path inside the ADOT collector container"
+  default     = "/etc/ecs/ecs-default-config.yaml"
 }

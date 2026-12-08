@@ -19,6 +19,12 @@ variable "certificate_arn" {
   default     = null
 }
 
+variable "enable_https" {
+  type        = bool
+  description = "Whether HTTPS 443 listener is enabled (must be known at plan time)"
+  default     = false
+}
+
 variable "project_name" {
   type        = string
   description = "Project name"

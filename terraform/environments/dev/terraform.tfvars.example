@@ -1,12 +1,13 @@
 # ==============================================================================
-# DEV Environment Pipeline Variables Example
+# DEV Environment ECS Variables Example
 # Copy this file to terraform.tfvars and customize for your AWS Account
 # ==============================================================================
 
-aws_region            = "ap-southeast-1"
+aws_region       = "ap-southeast-2"
+dev_db_name      = "nt548_dev"
+dev_cookie_value = "nt548-test=true"
 
-# GitHub CodeStar / CodeConnections connection ARN:
-github_connection_arn = "arn:aws:codestar-connections:ap-southeast-1:<YOUR_ACCOUNT_ID>:connection/<YOUR_CONNECTION_ID>"
-
-# Your GitHub repository in format: Owner/Repo (e.g. your-github-user/NT548)
-github_repository     = "your-github-user/NT548"
+# Baseline image tag in nt548-dev-* ECR repositories.
+# Keep service_desired_count = 0 on first bootstrap, then set to 1 after first DEV build.
+app_image_tag         = "bootstrap"
+service_desired_count = 0

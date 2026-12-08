@@ -7,7 +7,7 @@
 # ==============================================================================
 set -euo pipefail
 
-TARGET_COMMIT="${1:-${CODEBUILD_RESOLVED_SOURCE_VERSION:-HEAD}}"
+TARGET_COMMIT="${1:-${GITHUB_SHA:-${CODEBUILD_RESOLVED_SOURCE_VERSION:-HEAD}}}"
 BASE_COMMIT="${2:-}"
 OUTPUT_JSON="${3:-infra_changes.json}"
 OUTPUT_ENV="${4:-infra_changes.env}"
@@ -111,13 +111,7 @@ if [ "$DIFF_SUCCESS" = "true" ] && [ -n "$CHANGED_FILES" ]; then
                 INFRA_CHANGED=true
                 DOCS_ONLY=false
                 ;;
-            lambda/security_gate/*)
-                LAMBDA_CHANGED=true
-                DEV_CHANGED=true
-                INFRA_CHANGED=true
-                DOCS_ONLY=false
-                ;;
-            .checkov.yml|buildspec/*|scripts/*)
+            .checkov.yml|.github/workflows/*|scripts/*)
                 PROD_CHANGED=true
                 DEV_CHANGED=true
                 INFRA_CHANGED=true

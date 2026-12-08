@@ -43,16 +43,6 @@ output "order_service_name" {
   value       = module.ecs.order_service_name
 }
 
-output "prod_infra_pipeline_name" {
-  description = "Name of the PROD Infrastructure CodePipeline"
-  value       = aws_codepipeline.infra.name
-}
-
-output "prod_app_pipeline_name" {
-  description = "Name of the PROD Application CodePipeline"
-  value       = aws_codepipeline.app.name
-}
-
 output "infra_approval_topic_arn" {
   description = "SNS Topic ARN for Infrastructure Approval"
   value       = module.sns_infra.topic_arn
@@ -61,4 +51,14 @@ output "infra_approval_topic_arn" {
 output "prod_approval_topic_arn" {
   description = "SNS Topic ARN for Application Deployment Approval"
   value       = module.sns_app.topic_arn
+}
+
+output "gha_prod_infra_role_arn" {
+  description = "GitHub Actions OIDC IAM Role ARN for Infrastructure pipeline"
+  value       = data.terraform_remote_state.shared.outputs.gha_prod_infra_role_arn
+}
+
+output "gha_prod_app_role_arn" {
+  description = "GitHub Actions OIDC IAM Role ARN for PROD Application pipeline"
+  value       = data.terraform_remote_state.shared.outputs.gha_prod_app_role_arn
 }

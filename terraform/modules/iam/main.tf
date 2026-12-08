@@ -87,29 +87,58 @@ resource "aws_iam_role_policy" "ecs_task_observability" {
   })
 }
 
-# 3. CodeBuild DEV Role
-resource "aws_iam_role" "codebuild_dev" {
-  name = "nt548-codebuild-dev-role"
+# 3. GitHub Actions OIDC Provider
+resource "aws_iam_openid_connect_provider" "github_actions" {
+  count = var.create_github_oidc_provider ? 1 : 0
+
+  url             = "https://token.actions.githubusercontent.com"
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1", "1c58a3a8518e8759bf075b76b750d4f2df264fcd"]
+
+  tags = {
+    Name    = "${var.project_name}-github-oidc"
+    Project = "NT548"
+  }
+}
+
+locals {
+  github_oidc_provider_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github_actions[0].arn : var.github_oidc_provider_arn
+}
+
+# 4. GitHub Actions DEV Role (NT548-APP:dev)
+resource "aws_iam_role" "gha_dev" {
+  name = "nt548-gha-dev-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Action = "sts:AssumeRole"
       Effect = "Allow"
       Principal = {
-        Service = "codebuild.amazonaws.com"
+        Federated = local.github_oidc_provider_arn
+      }
+      Action = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        }
+        StringLike = {
+          "token.actions.githubusercontent.com:sub" = [
+            "repo:${var.github_app_repository}:ref:refs/heads/dev",
+            "repo:${var.github_app_repository}:environment:dev"
+          ]
+        }
       }
     }]
   })
 }
 
-resource "aws_iam_policy" "codebuild_dev_policy" {
-  # checkov:skip=CKV_AWS_288: "CodeBuild requires multi-service access for building and deploying images"
-  # checkov:skip=CKV_AWS_289: "CodeBuild requires ECS service and task execution permissions"
-  # checkov:skip=CKV_AWS_290: "CodeBuild requires write access to ECR and CloudWatch logs"
-  # checkov:skip=CKV_AWS_355: "Resource wildcards required for dynamic task definitions and log streams"
-  name        = "nt548-codebuild-dev-policy"
-  description = "Policy for DEV CodeBuild projects"
+resource "aws_iam_policy" "gha_dev_policy" {
+  # checkov:skip=CKV_AWS_288: "GitHub Actions DEV role requires ECR, ECS, and ALB describe permissions across services"
+  # checkov:skip=CKV_AWS_289: "GitHub Actions DEV role requires ECS service update and task registration permissions"
+  # checkov:skip=CKV_AWS_290: "GitHub Actions DEV role requires write access to ECR and ECS task definitions"
+  # checkov:skip=CKV_AWS_355: "Resource wildcards required for ECR auth token and dynamic ECS task definitions"
+  name        = "nt548-gha-dev-policy"
+  description = "Policy for GitHub Actions DEV CI/CD pipeline"
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -117,27 +146,13 @@ resource "aws_iam_policy" "codebuild_dev_policy" {
       {
         Effect = "Allow"
         Action = [
-          "logs:CreateLogGroup",
-          "logs:CreateLogStream",
-          "logs:PutLogEvents"
+          "ecr:GetAuthorizationToken"
         ]
         Resource = "*"
       },
       {
         Effect = "Allow"
         Action = [
-          "s3:GetObject",
-          "s3:GetObjectVersion",
-          "s3:PutObject",
-          "s3:GetBucketAcl",
-          "s3:GetBucketLocation"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "ecr:GetAuthorizationToken",
           "ecr:BatchCheckLayerAvailability",
           "ecr:GetDownloadUrlForLayer",
           "ecr:BatchGetImage",
@@ -146,20 +161,19 @@ resource "aws_iam_policy" "codebuild_dev_policy" {
           "ecr:UploadLayerPart",
           "ecr:CompleteLayerUpload",
           "ecr:DescribeRepositories",
-          "ecr:DescribeImageScanFindings"
+          "ecr:DescribeImages",
+          "ecr:DescribeImageScanFindings",
+          "ecr:ListImages"
         ]
-        Resource = "*"
+        Resource = "arn:aws:ecr:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:repository/nt548-dev-*"
       },
       {
         Effect = "Allow"
         Action = [
-          "ecs:RegisterTaskDefinition",
-          "ecs:DeregisterTaskDefinition",
-          "ecs:DescribeTaskDefinition",
-          "ecs:CreateService",
-          "ecs:UpdateService",
-          "ecs:DeleteService",
           "ecs:DescribeServices",
+          "ecs:DescribeTaskDefinition",
+          "ecs:RegisterTaskDefinition",
+          "ecs:UpdateService",
           "ecs:ListTasks",
           "ecs:DescribeTasks"
         ]
@@ -169,68 +183,177 @@ resource "aws_iam_policy" "codebuild_dev_policy" {
         Effect = "Allow"
         Action = [
           "elasticloadbalancing:DescribeLoadBalancers",
-          "elasticloadbalancing:DescribeListeners",
-          "elasticloadbalancing:DescribeRules",
-          "elasticloadbalancing:CreateRule",
-          "elasticloadbalancing:ModifyRule",
-          "elasticloadbalancing:DeleteRule",
-          "elasticloadbalancing:CreateTargetGroup",
-          "elasticloadbalancing:DeleteTargetGroup",
-          "elasticloadbalancing:DescribeTargetGroups",
           "elasticloadbalancing:DescribeTargetHealth"
         ]
         Resource = "*"
       },
       {
         Effect = "Allow"
-        Action = [
-          "ec2:DescribeVpcs",
-          "ec2:DescribeSubnets",
-          "ec2:DescribeSecurityGroups",
-          "ec2:CreateNetworkInterface",
-          "ec2:DescribeNetworkInterfaces",
-          "ec2:DeleteNetworkInterface"
+        Action = "iam:PassRole"
+        Resource = [
+          aws_iam_role.ecs_task_execution.arn,
+          aws_iam_role.ecs_task.arn
         ]
-        Resource = "*"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iam:PassRole"
-        Resource = "*"
       }
     ]
   })
 }
 
-resource "aws_iam_role_policy_attachment" "codebuild_dev_attach" {
-  role       = aws_iam_role.codebuild_dev.name
-  policy_arn = aws_iam_policy.codebuild_dev_policy.arn
+resource "aws_iam_role_policy_attachment" "gha_dev_attach" {
+  role       = aws_iam_role.gha_dev.name
+  policy_arn = aws_iam_policy.gha_dev_policy.arn
 }
 
-# 4. CodeBuild PROD Role
-resource "aws_iam_role" "codebuild_prod" {
-  name = "nt548-codebuild-prod-role"
+# 5. GitHub Actions PROD App Role (NT548-APP:main)
+resource "aws_iam_role" "gha_prod_app" {
+  name = "nt548-gha-prod-app-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Action = "sts:AssumeRole"
       Effect = "Allow"
       Principal = {
-        Service = "codebuild.amazonaws.com"
+        Federated = local.github_oidc_provider_arn
+      }
+      Action = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        }
+        StringLike = {
+          "token.actions.githubusercontent.com:sub" = [
+            "repo:${var.github_app_repository}:ref:refs/heads/main",
+            "repo:${var.github_app_repository}:environment:prod-app"
+          ]
+        }
       }
     }]
   })
 }
 
-resource "aws_iam_policy" "codebuild_prod_policy" {
-  # checkov:skip=CKV_AWS_287: "Terraform plan/apply must read managed IAM role policies; the role is dedicated to this repository's PROD pipeline"
-  # checkov:skip=CKV_AWS_288: "CodeBuild requires multi-service access for building and deploying images"
-  # checkov:skip=CKV_AWS_289: "CodeBuild requires ECS service and task execution permissions"
-  # checkov:skip=CKV_AWS_290: "CodeBuild requires write access to ECR and CloudWatch logs"
-  # checkov:skip=CKV_AWS_355: "Resource wildcards required for dynamic task definitions and log streams"
-  name        = "nt548-codebuild-prod-policy"
-  description = "Policy for PROD CodeBuild projects including Terraform and Docker builds"
+resource "aws_iam_policy" "gha_prod_app_policy" {
+  # checkov:skip=CKV_AWS_288: "GitHub Actions PROD app role requires ECR, ECS, and SNS permissions"
+  # checkov:skip=CKV_AWS_289: "GitHub Actions PROD app role requires ECS service update and task registration permissions"
+  # checkov:skip=CKV_AWS_290: "GitHub Actions PROD app role requires write access to PROD ECR and ECS task definitions"
+  # checkov:skip=CKV_AWS_355: "Resource wildcards required for ECR auth token, SNS topic lookup, and ECS task definitions"
+  name        = "nt548-gha-prod-app-policy"
+  description = "Policy for GitHub Actions PROD application CI/CD pipeline"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "ecr:GetAuthorizationToken"
+        ]
+        Resource = "*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:BatchGetImage",
+          "ecr:PutImage",
+          "ecr:InitiateLayerUpload",
+          "ecr:UploadLayerPart",
+          "ecr:CompleteLayerUpload",
+          "ecr:DescribeRepositories",
+          "ecr:DescribeImages",
+          "ecr:DescribeImageScanFindings",
+          "ecr:ListImages"
+        ]
+        Resource = "arn:aws:ecr:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:repository/nt548-prod-*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "ecs:DescribeServices",
+          "ecs:DescribeTaskDefinition",
+          "ecs:RegisterTaskDefinition",
+          "ecs:UpdateService",
+          "ecs:ListTasks",
+          "ecs:DescribeTasks"
+        ]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "sns:ListTopics"
+        Resource = "*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "codedeploy:CreateDeployment",
+          "codedeploy:GetDeployment",
+          "codedeploy:GetDeploymentConfig",
+          "codedeploy:GetDeploymentGroup",
+          "codedeploy:GetApplication",
+          "codedeploy:RegisterApplicationRevision",
+          "codedeploy:StopDeployment",
+          "cloudwatch:DescribeAlarms"
+        ]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "sns:Publish"
+        Resource = "arn:aws:sns:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:nt548-prod-deployment-approval"
+      },
+      {
+        Effect = "Allow"
+        Action = "iam:PassRole"
+        Resource = [
+          aws_iam_role.ecs_task_execution.arn,
+          aws_iam_role.ecs_task.arn
+        ]
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "gha_prod_app_attach" {
+  role       = aws_iam_role.gha_prod_app.name
+  policy_arn = aws_iam_policy.gha_prod_app_policy.arn
+}
+
+# 6. GitHub Actions PROD Infra Role (NT548:main)
+resource "aws_iam_role" "gha_prod_infra" {
+  name = "nt548-gha-prod-infra-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Federated = local.github_oidc_provider_arn
+      }
+      Action = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        }
+        StringLike = {
+          "token.actions.githubusercontent.com:sub" = [
+            "repo:${var.github_repository}:ref:refs/heads/main",
+            "repo:${var.github_repository}:environment:prod-infra"
+          ]
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_policy" "gha_prod_infra_policy" {
+  # checkov:skip=CKV_AWS_287: "Terraform plan/apply must read managed IAM role policies"
+  # checkov:skip=CKV_AWS_288: "Terraform CI/CD role requires multi-service access across DEV and PROD environments"
+  # checkov:skip=CKV_AWS_289: "Terraform CI/CD role requires ECS, ELBv2, and SNS management permissions"
+  # checkov:skip=CKV_AWS_290: "Terraform CI/CD role requires write access to state bucket, ECS, ELBv2, and CloudWatch Logs"
+  # checkov:skip=CKV_AWS_355: "Resource wildcards required for Terraform state inspection and dynamic ECS/ELBv2 resources"
+  name        = "nt548-gha-prod-infra-policy"
+  description = "Policy for GitHub Actions Terraform plan and apply across DEV and PROD"
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -242,7 +365,10 @@ resource "aws_iam_policy" "codebuild_prod_policy" {
           "logs:CreateLogStream",
           "logs:PutLogEvents",
           "logs:DescribeLogGroups",
-          "logs:ListTagsForResource"
+          "logs:ListTagsForResource",
+          "logs:PutRetentionPolicy",
+          "logs:TagResource",
+          "logs:DeleteLogGroup"
         ]
         Resource = "*"
       },
@@ -258,61 +384,60 @@ resource "aws_iam_policy" "codebuild_prod_policy" {
           "s3:GetBucketLocation",
           "s3:GetBucketVersioning"
         ]
+        Resource = [
+          "arn:aws:s3:::nt548-terraform-state-${data.aws_caller_identity.current.account_id}",
+          "arn:aws:s3:::nt548-terraform-state-${data.aws_caller_identity.current.account_id}/*"
+        ]
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "ecr:Describe*",
+          "ecr:List*"
+        ]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "ecs:*"
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "elasticloadbalancing:*"
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "ec2:Describe*"
         Resource = "*"
       },
       {
         Effect = "Allow"
         Action = [
-          "ecr:GetAuthorizationToken",
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:GetDownloadUrlForLayer",
-          "ecr:BatchGetImage",
-          "ecr:PutImage",
-          "ecr:InitiateLayerUpload",
-          "ecr:UploadLayerPart",
-          "ecr:CompleteLayerUpload",
-          "ecr:DescribeRepositories",
-          "ecr:DescribeImages",
-          "ecr:DescribeImageScanFindings",
-          "ecr:ListImages"
+          "rds:Describe*",
+          "rds:ListTagsForResource"
         ]
         Resource = "*"
       },
       {
-        Effect = "Allow"
-        Action = [
-          "ecs:*"
-        ]
+        Effect   = "Allow"
+        Action   = "sns:*"
         Resource = "*"
       },
       {
-        Effect = "Allow"
-        Action = [
-          "elasticloadbalancing:Describe*",
-          "elasticloadbalancing:Get*"
-        ]
+        Effect   = "Allow"
+        Action   = "codedeploy:*"
         Resource = "*"
       },
       {
-        Effect = "Allow"
-        Action = [
-          "ec2:DescribeVpcs",
-          "ec2:DescribeSubnets",
-          "ec2:DescribeSecurityGroups",
-          "ec2:DescribeRouteTables",
-          "ec2:DescribeInternetGateways",
-          "ec2:DescribeAvailabilityZones"
-        ]
+        Effect   = "Allow"
+        Action   = "lambda:*"
         Resource = "*"
       },
       {
-        Effect = "Allow"
-        Action = [
-          "codebuild:*",
-          "codepipeline:*",
-          "sns:*",
-          "cloudwatch:*"
-        ]
+        Effect   = "Allow"
+        Action   = "cloudwatch:*"
         Resource = "*"
       },
       {
@@ -321,7 +446,8 @@ resource "aws_iam_policy" "codebuild_prod_policy" {
           "iam:GetRole",
           "iam:GetRolePolicy",
           "iam:ListRolePolicies",
-          "iam:ListAttachedRolePolicies"
+          "iam:ListAttachedRolePolicies",
+          "iam:GetOpenIDConnectProvider"
         ]
         Resource = "*"
       },
@@ -331,11 +457,8 @@ resource "aws_iam_policy" "codebuild_prod_policy" {
         Resource = [
           aws_iam_role.ecs_task_execution.arn,
           aws_iam_role.ecs_task.arn,
-          aws_iam_role.codebuild_dev.arn,
-          aws_iam_role.codebuild_prod.arn,
-          aws_iam_role.codepipeline_dev.arn,
-          aws_iam_role.codepipeline_prod.arn,
-          aws_iam_role.lambda_security_gate.arn
+          aws_iam_role.codedeploy_service.arn,
+          aws_iam_role.codedeploy_hook_lambda.arn
         ]
       },
       {
@@ -344,27 +467,23 @@ resource "aws_iam_policy" "codebuild_prod_policy" {
           "secretsmanager:DescribeSecret",
           "secretsmanager:GetResourcePolicy"
         ]
-        Resource = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:nt548/app-secrets-*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "codestar-connections:PassConnection"
+        Resource = [
+          "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:nt548/app-secrets-*",
+          "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:rds!*"
         ]
-        Resource = var.github_connection_arn
       }
     ]
   })
 }
 
-resource "aws_iam_role_policy_attachment" "codebuild_prod_attach" {
-  role       = aws_iam_role.codebuild_prod.name
-  policy_arn = aws_iam_policy.codebuild_prod_policy.arn
+resource "aws_iam_role_policy_attachment" "gha_prod_infra_attach" {
+  role       = aws_iam_role.gha_prod_infra.name
+  policy_arn = aws_iam_policy.gha_prod_infra_policy.arn
 }
 
-# 5. CodePipeline DEV Role
-resource "aws_iam_role" "codepipeline_dev" {
-  name = "nt548-codepipeline-dev-role"
+# 7. CodeDeploy Service Role for ECS Blue/Green
+resource "aws_iam_role" "codedeploy_service" {
+  name = "nt548-codedeploy-service-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -372,137 +491,20 @@ resource "aws_iam_role" "codepipeline_dev" {
       Action = "sts:AssumeRole"
       Effect = "Allow"
       Principal = {
-        Service = "codepipeline.amazonaws.com"
+        Service = "codedeploy.amazonaws.com"
       }
     }]
   })
 }
 
-resource "aws_iam_policy" "codepipeline_dev_policy" {
-  # checkov:skip=CKV_AWS_288: "CodePipeline requires S3 and CodeBuild execution permissions"
-  # checkov:skip=CKV_AWS_289: "CodePipeline requires IAM pass role permissions for ECS and CodeBuild"
-  # checkov:skip=CKV_AWS_290: "CodePipeline requires write access to pipeline artifacts"
-  # checkov:skip=CKV_AWS_355: "Resource wildcards required for pipeline execution across tasks and builds"
-  name = "nt548-codepipeline-dev-policy"
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "s3:GetObject",
-          "s3:GetObjectVersion",
-          "s3:PutObject",
-          "s3:GetBucketVersioning"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "codebuild:BatchGetBuilds",
-          "codebuild:StartBuild"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "codestar-connections:UseConnection"
-        ]
-        Resource = var.github_connection_arn
-        Condition = {
-          StringEquals = {
-            "codestar-connections:FullRepositoryId" = [var.github_repository, var.github_app_repository]
-          }
-        }
-      }
-    ]
-  })
+resource "aws_iam_role_policy_attachment" "codedeploy_service_managed" {
+  role       = aws_iam_role.codedeploy_service.name
+  policy_arn = "arn:aws:iam::aws:policy/AWSCodeDeployRoleForECS"
 }
 
-resource "aws_iam_role_policy_attachment" "codepipeline_dev_attach" {
-  role       = aws_iam_role.codepipeline_dev.name
-  policy_arn = aws_iam_policy.codepipeline_dev_policy.arn
-}
-
-# 6. CodePipeline PROD Role
-resource "aws_iam_role" "codepipeline_prod" {
-  name = "nt548-codepipeline-prod-role"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Action = "sts:AssumeRole"
-      Effect = "Allow"
-      Principal = {
-        Service = "codepipeline.amazonaws.com"
-      }
-    }]
-  })
-}
-
-resource "aws_iam_policy" "codepipeline_prod_policy" {
-  # checkov:skip=CKV_AWS_288: "CodePipeline requires S3 and CodeBuild execution permissions"
-  # checkov:skip=CKV_AWS_289: "CodePipeline requires IAM pass role permissions for ECS and CodeBuild"
-  # checkov:skip=CKV_AWS_290: "CodePipeline requires write access to pipeline artifacts"
-  # checkov:skip=CKV_AWS_355: "Resource wildcards required for pipeline execution across tasks and builds"
-  name = "nt548-codepipeline-prod-policy"
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "s3:GetObject",
-          "s3:GetObjectVersion",
-          "s3:PutObject",
-          "s3:GetBucketVersioning"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "codebuild:BatchGetBuilds",
-          "codebuild:StartBuild"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "sns:Publish"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "codestar-connections:UseConnection"
-        ]
-        Resource = var.github_connection_arn
-        Condition = {
-          StringEquals = {
-            "codestar-connections:FullRepositoryId" = [var.github_repository, var.github_app_repository]
-          }
-        }
-      },
-    ]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "codepipeline_prod_attach" {
-  role       = aws_iam_role.codepipeline_prod.name
-  policy_arn = aws_iam_policy.codepipeline_prod_policy.arn
-}
-
-# 7. Lambda DEV Security Gate Role
-# Strict least-privilege: ONLY allowed PutApprovalResult on nt548-dev-pipeline!
-resource "aws_iam_role" "lambda_security_gate" {
-  name = "nt548-lambda-security-gate-role"
+# 8. Lambda Role for CodeDeploy AfterAllowTestTraffic API Validator Hook
+resource "aws_iam_role" "codedeploy_hook_lambda" {
+  name = "nt548-codedeploy-hook-lambda-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -516,9 +518,9 @@ resource "aws_iam_role" "lambda_security_gate" {
   })
 }
 
-resource "aws_iam_policy" "lambda_security_gate_policy" {
-  name        = "nt548-lambda-security-gate-policy"
-  description = "Strict permissions for Lambda to only approve/reject DEV pipeline"
+resource "aws_iam_policy" "codedeploy_hook_lambda_policy" {
+  name        = "nt548-codedeploy-hook-lambda-policy"
+  description = "Least-privilege permissions for CodeDeploy AfterAllowTestTraffic API validator Lambda"
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -530,33 +532,28 @@ resource "aws_iam_policy" "lambda_security_gate_policy" {
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/nt548-dev-security-gate:*"
+        Resource = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/nt548-codedeploy-api-validator:*"
       },
       {
         Effect = "Allow"
         Action = [
-          "ecr:DescribeImageScanFindings"
+          "codedeploy:PutLifecycleEventHookExecutionStatus",
+          "codedeploy:GetDeployment"
         ]
-        Resource = "arn:aws:ecr:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:repository/nt548-dev-*"
+        Resource = "*"
       },
       {
         Effect = "Allow"
-        Action = [
-          "codepipeline:GetPipelineState",
-          "codepipeline:GetPipelineExecution",
-          "codepipeline:PutApprovalResult"
-        ]
+        Action = "secretsmanager:GetSecretValue"
         Resource = [
-          "arn:aws:codepipeline:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:${var.dev_pipeline_name}",
-          "arn:aws:codepipeline:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:${var.dev_pipeline_name}/*",
-          "arn:aws:codepipeline:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:${var.dev_pipeline_name}/*/*"
+          "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:nt548/app-secrets-*"
         ]
       }
     ]
   })
 }
 
-resource "aws_iam_role_policy_attachment" "lambda_security_gate_attach" {
-  role       = aws_iam_role.lambda_security_gate.name
-  policy_arn = aws_iam_policy.lambda_security_gate_policy.arn
+resource "aws_iam_role_policy_attachment" "codedeploy_hook_lambda_attach" {
+  role       = aws_iam_role.codedeploy_hook_lambda.name
+  policy_arn = aws_iam_policy.codedeploy_hook_lambda_policy.arn
 }

@@ -1,19 +1,13 @@
 variable "aws_region" {
   type        = string
   description = "AWS deployment region"
-  default     = "ap-southeast-1"
+  default     = "ap-southeast-2"
 }
 
 variable "approval_email" {
   type        = string
   description = "Email to receive PROD deployment manual approval notifications"
   default     = "admin@kiendev.site"
-}
-
-variable "github_connection_arn" {
-  type        = string
-  description = "CodeStar/CodeConnection ARN for GitHub"
-  default     = "arn:aws:codeconnections:ap-southeast-1:620306387033:connection/13537aeb-3c13-4715-b94c-a7159ec35ebe"
 }
 
 variable "github_repository" {
@@ -72,5 +66,5 @@ variable "service_desired_count" {
 variable "observability_image" {
   type        = string
   description = "ADOT collector image used by backend sidecars"
-  default     = "620306387033.dkr.ecr.ap-southeast-1.amazonaws.com/nt548-prod-observability:metrics-202610141700"
+  default     = "public.ecr.aws/aws-observability/aws-otel-collector:v0.50.0"
 }

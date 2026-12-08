@@ -7,4 +7,5 @@ framework:
 directory:
   - terraform/modules
   - terraform/environments/shared
+  - terraform/environments/dev
   - terraform/environments/prod

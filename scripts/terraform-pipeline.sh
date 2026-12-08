@@ -15,7 +15,7 @@ set -euo pipefail
 
 ACTION="${1:-}"
 ENV_NAME="${2:-prod}"
-AWS_REGION="${AWS_REGION:-ap-southeast-1}"
+AWS_REGION="${AWS_REGION:-ap-southeast-2}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 

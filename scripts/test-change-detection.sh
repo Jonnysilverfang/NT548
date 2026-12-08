@@ -28,7 +28,7 @@ simulate_app_detection() {
             be-product-service/*) PRODUCT_CHANGED=true; DOCS_ONLY=false ;;
             be-order-service/*) ORDER_CHANGED=true; DOCS_ONLY=false ;;
             database/*) DATABASE_CHANGED=true; DOCS_ONLY=false ;;
-            buildspec/*|scripts/*|docker-compose.yml|.env.example) SHARED_CHANGED=true; DOCS_ONLY=false ;;
+            .github/workflows/*|scripts/*|docker-compose.yml|.env.example) SHARED_CHANGED=true; DOCS_ONLY=false ;;
             README.md|*.md|docs/*) ;;
             *) SHARED_CHANGED=true; DOCS_ONLY=false ;;
         esac
@@ -67,8 +67,7 @@ simulate_infra_detection() {
             terraform/environments/dev/*) DEV_CHANGED=true; INFRA_CHANGED=true; DOCS_ONLY=false ;;
             terraform/environments/shared/*) SHARED_CHANGED=true; PROD_CHANGED=true; DEV_CHANGED=true; INFRA_CHANGED=true; DOCS_ONLY=false ;;
             terraform/modules/*) MODULES_CHANGED=true; PROD_CHANGED=true; DEV_CHANGED=true; INFRA_CHANGED=true; DOCS_ONLY=false ;;
-            lambda/security_gate/*) LAMBDA_CHANGED=true; DEV_CHANGED=true; INFRA_CHANGED=true; DOCS_ONLY=false ;;
-            .checkov.yml|buildspec/*|scripts/*) PROD_CHANGED=true; DEV_CHANGED=true; INFRA_CHANGED=true; DOCS_ONLY=false ;;
+            .checkov.yml|.github/workflows/*|scripts/*) PROD_CHANGED=true; DEV_CHANGED=true; INFRA_CHANGED=true; DOCS_ONLY=false ;;
             *) INFRA_CHANGED=true; PROD_CHANGED=true; DEV_CHANGED=true; DOCS_ONLY=false ;;
         esac
     done <<< "$files"

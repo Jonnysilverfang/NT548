@@ -4,30 +4,25 @@ variable "project_name" {
   default     = "nt548"
 }
 
-variable "dev_pipeline_name" {
-  type        = string
-  description = "DEV pipeline name"
-  default     = "nt548-dev-pipeline"
-}
-
-variable "prod_pipeline_name" {
-  type        = string
-  description = "PROD pipeline name"
-  default     = "nt548-prod-pipeline"
-}
-
-variable "github_connection_arn" {
-  type        = string
-  description = "CodeConnections ARN used by the production source action"
-}
-
 variable "github_repository" {
   type        = string
-  description = "GitHub repository allowed through CodeConnections (Owner/Repo)"
+  description = "GitHub Infrastructure repository (Owner/Repo)"
 }
 
 variable "github_app_repository" {
   type        = string
-  description = "GitHub App repository allowed through CodeConnections (Owner/Repo)"
+  description = "GitHub Application repository (Owner/Repo)"
   default     = "Kien-devops/NT548-APP"
+}
+
+variable "create_github_oidc_provider" {
+  type        = bool
+  description = "Create the GitHub Actions IAM OIDC provider in this AWS account"
+  default     = true
+}
+
+variable "github_oidc_provider_arn" {
+  type        = string
+  description = "Existing GitHub Actions IAM OIDC provider ARN when create_github_oidc_provider is false"
+  default     = ""
 }

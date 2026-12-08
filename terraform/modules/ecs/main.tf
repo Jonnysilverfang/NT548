@@ -14,6 +14,17 @@ resource "aws_ecs_cluster" "main" {
   }
 }
 
+resource "aws_ecs_cluster_capacity_providers" "main" {
+  cluster_name       = aws_ecs_cluster.main.name
+  capacity_providers = ["FARGATE", "FARGATE_SPOT"]
+
+  default_capacity_provider_strategy {
+    capacity_provider = "FARGATE"
+    weight            = 1
+    base              = 0
+  }
+}
+
 # CloudWatch Log Groups for PROD
 resource "aws_cloudwatch_log_group" "prod_logs" {
   # checkov:skip=CKV_AWS_158: "CloudWatch Log Group encryption using default AWS key is sufficient for project requirements"
@@ -140,7 +151,7 @@ resource "aws_ecs_task_definition" "prod_user" {
     name        = "adot-collector"
     image       = var.observability_image
     essential   = false
-    command     = ["--config=/etc/ecs/nt548-adot.yaml"]
+    command     = ["--config=${var.observability_config_path}"]
     environment = [{ name = "AWS_REGION", value = data.aws_region.current.name }]
     logConfiguration = {
       logDriver = "awslogs"
@@ -206,7 +217,7 @@ resource "aws_ecs_task_definition" "prod_product" {
     name      = "adot-collector"
     image     = var.observability_image
     essential = false
-    command   = ["--config=/etc/ecs/nt548-adot.yaml"]
+    command   = ["--config=${var.observability_config_path}"]
     environment = [
       { name = "AWS_REGION", value = data.aws_region.current.name }
     ]
@@ -253,8 +264,8 @@ resource "aws_ecs_task_definition" "prod_order" {
       { name = "DB_HOST", value = var.db_host },
       { name = "DB_PORT", value = "3306" },
       { name = "DB_NAME", value = var.db_name },
-      { name = "USER_SERVICE_URL", value = "http://${var.frontend_api_host}/api/users" },
-      { name = "PRODUCT_SERVICE_URL", value = "http://${var.frontend_api_host}/api/products" }
+      { name = "USER_SERVICE_URL", value = "${var.frontend_api_scheme}://${var.frontend_api_host}/api/users" },
+      { name = "PRODUCT_SERVICE_URL", value = "${var.frontend_api_scheme}://${var.frontend_api_host}/api/products" }
     ]
     secrets = [
       { name = "JWT_SECRET", valueFrom = "${var.app_secret_arn}:JWT_SECRET::" },
@@ -274,7 +285,7 @@ resource "aws_ecs_task_definition" "prod_order" {
     name        = "adot-collector"
     image       = var.observability_image
     essential   = false
-    command     = ["--config=/etc/ecs/nt548-adot.yaml"]
+    command     = ["--config=${var.observability_config_path}"]
     environment = [{ name = "AWS_REGION", value = data.aws_region.current.name }]
     logConfiguration = {
       logDriver = "awslogs"
@@ -288,22 +299,19 @@ resource "aws_ecs_task_definition" "prod_order" {
   }])
 }
 
-# PROD ECS Services (Always running 24/7 with Rolling Deployment)
+# PROD ECS Services (Blue/Green managed by AWS CodeDeploy)
 resource "aws_ecs_service" "prod_frontend" {
   # checkov:skip=CKV_AWS_333: "Public IP is required in public subnets because this lab intentionally avoids NAT Gateway cost"
-  name                               = "nt548-prod-frontend"
-  cluster                            = aws_ecs_cluster.main.id
-  task_definition                    = aws_ecs_task_definition.prod_frontend.arn
-  desired_count                      = var.service_desired_count
-  launch_type                        = "FARGATE"
-  platform_version                   = "LATEST"
-  health_check_grace_period_seconds  = 60
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
+  name                              = "nt548-prod-frontend"
+  cluster                           = aws_ecs_cluster.main.id
+  task_definition                   = aws_ecs_task_definition.prod_frontend.arn
+  desired_count                     = var.service_desired_count
+  launch_type                       = "FARGATE"
+  platform_version                  = "LATEST"
+  health_check_grace_period_seconds = 60
 
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
+  deployment_controller {
+    type = "CODE_DEPLOY"
   }
 
   network_configuration {
@@ -320,7 +328,9 @@ resource "aws_ecs_service" "prod_frontend" {
 
   lifecycle {
     ignore_changes = [
-      task_definition
+      task_definition,
+      load_balancer,
+      desired_count
     ]
   }
 
@@ -332,19 +342,16 @@ resource "aws_ecs_service" "prod_frontend" {
 
 resource "aws_ecs_service" "prod_user" {
   # checkov:skip=CKV_AWS_333: "Public IP is required in public subnets because this lab intentionally avoids NAT Gateway cost"
-  name                               = "nt548-prod-user"
-  cluster                            = aws_ecs_cluster.main.id
-  task_definition                    = aws_ecs_task_definition.prod_user.arn
-  desired_count                      = var.service_desired_count
-  launch_type                        = "FARGATE"
-  platform_version                   = "LATEST"
-  health_check_grace_period_seconds  = 60
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
+  name                              = "nt548-prod-user"
+  cluster                           = aws_ecs_cluster.main.id
+  task_definition                   = aws_ecs_task_definition.prod_user.arn
+  desired_count                     = var.service_desired_count
+  launch_type                       = "FARGATE"
+  platform_version                  = "LATEST"
+  health_check_grace_period_seconds = 60
 
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
+  deployment_controller {
+    type = "CODE_DEPLOY"
   }
 
   network_configuration {
@@ -361,7 +368,9 @@ resource "aws_ecs_service" "prod_user" {
 
   lifecycle {
     ignore_changes = [
-      task_definition
+      task_definition,
+      load_balancer,
+      desired_count
     ]
   }
 
@@ -373,19 +382,16 @@ resource "aws_ecs_service" "prod_user" {
 
 resource "aws_ecs_service" "prod_product" {
   # checkov:skip=CKV_AWS_333: "Public IP is required in public subnets because this lab intentionally avoids NAT Gateway cost"
-  name                               = "nt548-prod-product"
-  cluster                            = aws_ecs_cluster.main.id
-  task_definition                    = aws_ecs_task_definition.prod_product.arn
-  desired_count                      = var.service_desired_count
-  launch_type                        = "FARGATE"
-  platform_version                   = "LATEST"
-  health_check_grace_period_seconds  = 60
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
+  name                              = "nt548-prod-product"
+  cluster                           = aws_ecs_cluster.main.id
+  task_definition                   = aws_ecs_task_definition.prod_product.arn
+  desired_count                     = var.service_desired_count
+  launch_type                       = "FARGATE"
+  platform_version                  = "LATEST"
+  health_check_grace_period_seconds = 60
 
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
+  deployment_controller {
+    type = "CODE_DEPLOY"
   }
 
   network_configuration {
@@ -402,7 +408,9 @@ resource "aws_ecs_service" "prod_product" {
 
   lifecycle {
     ignore_changes = [
-      task_definition
+      task_definition,
+      load_balancer,
+      desired_count
     ]
   }
 
@@ -414,19 +422,16 @@ resource "aws_ecs_service" "prod_product" {
 
 resource "aws_ecs_service" "prod_order" {
   # checkov:skip=CKV_AWS_333: "Public IP is required in public subnets because this lab intentionally avoids NAT Gateway cost"
-  name                               = "nt548-prod-order"
-  cluster                            = aws_ecs_cluster.main.id
-  task_definition                    = aws_ecs_task_definition.prod_order.arn
-  desired_count                      = var.service_desired_count
-  launch_type                        = "FARGATE"
-  platform_version                   = "LATEST"
-  health_check_grace_period_seconds  = 60
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
+  name                              = "nt548-prod-order"
+  cluster                           = aws_ecs_cluster.main.id
+  task_definition                   = aws_ecs_task_definition.prod_order.arn
+  desired_count                     = var.service_desired_count
+  launch_type                       = "FARGATE"
+  platform_version                  = "LATEST"
+  health_check_grace_period_seconds = 60
 
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
+  deployment_controller {
+    type = "CODE_DEPLOY"
   }
 
   network_configuration {
@@ -443,7 +448,9 @@ resource "aws_ecs_service" "prod_order" {
 
   lifecycle {
     ignore_changes = [
-      task_definition
+      task_definition,
+      load_balancer,
+      desired_count
     ]
   }
 

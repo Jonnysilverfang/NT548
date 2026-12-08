@@ -3,14 +3,14 @@
 # Copy this file to terraform.tfvars and customize for your AWS Account
 # ==============================================================================
 
-aws_region            = "ap-southeast-1"
-project_name          = "NT548"
-domain_name           = "yourdomain.com" # Optional: Apex domain if planning to map Route 53 later
-availability_zones    = ["ap-southeast-1a", "ap-southeast-1b"] # Pin two AZs available to this account
+aws_region         = "ap-southeast-2"
+project_name       = "NT548"
+domain_name        = "yourdomain.com"                       # Optional: Apex domain if planning to map Route 53 later
+availability_zones = ["ap-southeast-2a", "ap-southeast-2b"] # Pin two AZs available to this account
 
-# GitHub CodeStar / CodeConnections connection ARN created in your AWS Account:
-# (AWS Console -> CodePipeline -> Settings -> Connections -> Create connection)
-github_connection_arn = "arn:aws:codestar-connections:ap-southeast-1:<YOUR_ACCOUNT_ID>:connection/<YOUR_CONNECTION_ID>"
-
-# Repository authorized in the GitHub App installation (case-sensitive Owner/Repo)
+# GitHub repositories allowed to assume AWS IAM roles via OIDC (case-sensitive Owner/Repo)
 github_repository     = "your-github-user/NT548"
+github_app_repository = "your-github-user/NT548-APP"
+
+# Set to false and provide github_oidc_provider_arn if the AWS account already has a GitHub OIDC provider
+create_github_oidc_provider = true
