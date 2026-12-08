@@ -1,4 +1,5 @@
 resource "aws_security_group" "mysql" {
+  # checkov:skip=CKV_AWS_382: "Egress allowed for database response traffic within VPC"
   name        = "${var.project_name}-rds-mysql-sg"
   description = "MySQL access from NT548 ECS tasks only"
   vpc_id      = var.vpc_id
@@ -36,6 +37,11 @@ resource "aws_db_subnet_group" "mysql" {
 }
 
 resource "aws_db_instance" "mysql" {
+  # checkov:skip=CKV_AWS_118: "Enhanced monitoring disabled on db.t4g.micro lab instance to minimize cost"
+  # checkov:skip=CKV_AWS_129: "CloudWatch log exports disabled on db.t4g.micro lab instance to minimize cost"
+  # checkov:skip=CKV_AWS_157: "Single-AZ db.t4g.micro used for cost-optimized lab environment"
+  # checkov:skip=CKV_AWS_161: "RDS uses Secrets Manager managed master password authentication"
+  # checkov:skip=CKV_AWS_293: "Deletion protection disabled for lab reproducibility"
   identifier                  = lower("${var.project_name}-mysql")
   engine                      = "mysql"
   instance_class              = "db.t4g.micro"
@@ -43,6 +49,8 @@ resource "aws_db_instance" "mysql" {
   max_allocated_storage       = 50
   storage_type                = "gp3"
   storage_encrypted           = true
+  auto_minor_version_upgrade  = true
+  copy_tags_to_snapshot       = true
   db_name                     = var.db_name
   username                    = var.db_username
   manage_master_user_password = true

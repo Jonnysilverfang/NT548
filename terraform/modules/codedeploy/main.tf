@@ -12,6 +12,7 @@ resource "aws_cloudwatch_log_group" "hook_logs" {
 }
 
 resource "aws_lambda_function" "api_validator" {
+  # checkov:skip=CKV_AWS_115: "Concurrency limit skipped for low-volume deployment hook on lab account"
   # checkov:skip=CKV_AWS_116: "CodeDeploy hook invokes synchronously with built-in rollback on failure"
   # checkov:skip=CKV_AWS_117: "Hook calls public ALB :8080 test listener, no VPC attachment needed"
   # checkov:skip=CKV_AWS_173: "Environment variables hold only non-secret ALB URL and secret ARN"
@@ -24,6 +25,10 @@ resource "aws_lambda_function" "api_validator" {
   memory_size      = 128
   filename         = data.archive_file.hook.output_path
   source_code_hash = data.archive_file.hook.output_base64sha256
+
+  tracing_config {
+    mode = "Active"
+  }
 
   environment {
     variables = {

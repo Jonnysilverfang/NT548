@@ -357,6 +357,7 @@ resource "aws_iam_role" "gha_prod_infra" {
 }
 
 resource "aws_iam_policy" "gha_prod_infra_policy" {
+  # checkov:skip=CKV_AWS_286: "Terraform CI/CD role requires iam:PassRole scoped to NT548 ECS, CodeDeploy, and Lambda roles"
   # checkov:skip=CKV_AWS_287: "Terraform plan/apply must read managed IAM role policies"
   # checkov:skip=CKV_AWS_288: "Terraform CI/CD role requires multi-service access across DEV and PROD environments"
   # checkov:skip=CKV_AWS_289: "Terraform CI/CD role requires ECS, ELBv2, and SNS management permissions"
@@ -529,6 +530,7 @@ resource "aws_iam_role" "codedeploy_hook_lambda" {
 }
 
 resource "aws_iam_policy" "codedeploy_hook_lambda_policy" {
+  # checkov:skip=CKV_AWS_355: "CodeDeploy PutLifecycleEventHookExecutionStatus and GetDeployment require wildcard resource"
   name        = "nt548-codedeploy-hook-lambda-policy"
   description = "Least-privilege permissions for CodeDeploy AfterAllowTestTraffic API validator Lambda"
 
