@@ -330,7 +330,8 @@ resource "aws_ecs_service" "prod_frontend" {
     ignore_changes = [
       task_definition,
       load_balancer,
-      desired_count
+      desired_count,
+      platform_version
     ]
   }
 
@@ -370,7 +371,8 @@ resource "aws_ecs_service" "prod_user" {
     ignore_changes = [
       task_definition,
       load_balancer,
-      desired_count
+      desired_count,
+      platform_version
     ]
   }
 
@@ -410,7 +412,8 @@ resource "aws_ecs_service" "prod_product" {
     ignore_changes = [
       task_definition,
       load_balancer,
-      desired_count
+      desired_count,
+      platform_version
     ]
   }
 
@@ -450,7 +453,8 @@ resource "aws_ecs_service" "prod_order" {
     ignore_changes = [
       task_definition,
       load_balancer,
-      desired_count
+      desired_count,
+      platform_version
     ]
   }
 
