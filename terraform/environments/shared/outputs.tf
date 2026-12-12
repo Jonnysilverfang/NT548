@@ -125,6 +125,11 @@ output "codedeploy_service_role_arn" {
 output "codedeploy_hook_lambda_role_arn" {
   value = module.iam.codedeploy_hook_lambda_role_arn
 }
+output "rds_instance_id" {
+  description = "RDS MySQL DB instance identifier"
+  value       = module.rds.instance_id
+}
+
 output "rds_endpoint" {
   description = "Private RDS MySQL endpoint"
   value       = module.rds.endpoint

@@ -67,6 +67,8 @@ resource "aws_cloudwatch_metric_alarm" "target_5xx" {
   evaluation_periods  = 1
   threshold           = 1
   treat_missing_data  = "notBreaching"
+  alarm_actions       = var.alarm_actions
+  ok_actions          = var.alarm_actions
 
   metric_query {
     id          = "total_5xx"

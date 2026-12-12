@@ -29,6 +29,12 @@ module "sns_app" {
   topic_name     = "nt548-prod-deployment-approval"
 }
 
+module "sns_alerts" {
+  source         = "../../modules/sns"
+  approval_email = var.alert_email
+  topic_name     = "nt548-system-alerts"
+}
+
 # 2. ECS Cluster & PROD Services (24/7 Fleet with Rolling Deployment)
 module "ecs" {
   source                    = "../../modules/ecs"
@@ -77,4 +83,36 @@ module "codedeploy" {
     product  = module.ecs.product_service_name
     order    = module.ecs.order_service_name
   }
+  alarm_actions = [module.sns_alerts.topic_arn]
+}
+
+# 4. Log Archiving Pipeline (CloudWatch Subscription Filters -> Lambda -> S3) & Metric Filters
+module "log_pipeline" {
+  source          = "../../modules/log-pipeline"
+  project_name    = "nt548"
+  environment     = "prod"
+  archive_backend = var.archive_backend
+  log_group_names = module.ecs.prod_log_group_names
+}
+
+# 5. Centralized Monitoring (25 CloudWatch Alarms via SNS + 6-Tier Observability Dashboard)
+module "monitoring" {
+  source                          = "../../modules/monitoring"
+  project_name                    = "nt548"
+  environment                     = "prod"
+  sns_topic_arn                   = module.sns_alerts.topic_arn
+  metric_namespace                = module.log_pipeline.metric_namespace
+  alb_arn_suffix                  = data.terraform_remote_state.shared.outputs.alb_arn_suffix
+  blue_target_group_arn_suffixes  = data.terraform_remote_state.shared.outputs.prod_target_group_arn_suffixes
+  green_target_group_arn_suffixes = data.terraform_remote_state.shared.outputs.prod_green_target_group_arn_suffixes
+  cluster_name                    = module.ecs.cluster_name
+  ecs_service_names               = module.ecs.prod_services
+  rds_instance_id                 = data.terraform_remote_state.shared.outputs.rds_instance_id
+  log_archiver_lambda_name        = coalesce(module.log_pipeline.log_archiver_lambda_name, "nt548-log-archiver")
+  backend_log_group_names = [
+    module.ecs.prod_log_group_names["user"],
+    module.ecs.prod_log_group_names["product"],
+    module.ecs.prod_log_group_names["order"],
+  ]
+  extra_alarm_arns = values(module.codedeploy.alarm_arns)
 }

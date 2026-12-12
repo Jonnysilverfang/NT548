@@ -17,3 +17,7 @@ output "hook_lambda_arn" {
 output "alarm_names" {
   value = { for k, a in aws_cloudwatch_metric_alarm.target_5xx : k => a.alarm_name }
 }
+
+output "alarm_arns" {
+  value = { for k, a in aws_cloudwatch_metric_alarm.target_5xx : k => a.arn }
+}

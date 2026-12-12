@@ -1,3 +1,8 @@
+output "instance_id" {
+  description = "RDS DB instance identifier"
+  value       = aws_db_instance.mysql.identifier
+}
+
 output "endpoint" {
   description = "RDS endpoint address"
   value       = aws_db_instance.mysql.address

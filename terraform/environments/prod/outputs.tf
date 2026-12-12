@@ -62,3 +62,28 @@ output "gha_prod_app_role_arn" {
   description = "GitHub Actions OIDC IAM Role ARN for PROD Application pipeline"
   value       = data.terraform_remote_state.shared.outputs.gha_prod_app_role_arn
 }
+
+output "log_archive_bucket_name" {
+  description = "S3 bucket name for compressed PROD log archives"
+  value       = module.log_pipeline.log_archive_bucket_name
+}
+
+output "log_archiver_lambda_name" {
+  description = "Lambda function name archiving CloudWatch Logs to S3"
+  value       = module.log_pipeline.log_archiver_lambda_name
+}
+
+output "system_alerts_topic_arn" {
+  description = "SNS Topic ARN for centralized system alerts"
+  value       = module.monitoring.system_alerts_topic_arn
+}
+
+output "observability_dashboard_name" {
+  description = "CloudWatch Observability Dashboard name"
+  value       = module.monitoring.dashboard_name
+}
+
+output "observability_dashboard_url" {
+  description = "AWS Console URL for the CloudWatch Observability Dashboard"
+  value       = module.monitoring.dashboard_url
+}

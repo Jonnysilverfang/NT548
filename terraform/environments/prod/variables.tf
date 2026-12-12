@@ -68,3 +68,15 @@ variable "observability_image" {
   description = "ADOT collector image used by backend sidecars"
   default     = "public.ecr.aws/aws-observability/aws-otel-collector:v0.50.0"
 }
+
+variable "alert_email" {
+  type        = string
+  description = "Email address for centralized CloudWatch system alerts (nt548-system-alerts)"
+  default     = "24520885@gm.uit.edu.vn"
+}
+
+variable "archive_backend" {
+  type        = string
+  description = "Log archive delivery backend: lambda (default for SCP-restricted accounts) or firehose"
+  default     = "lambda"
+}

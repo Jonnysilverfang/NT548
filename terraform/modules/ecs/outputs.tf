@@ -52,3 +52,8 @@ output "prod_services" {
     order    = aws_ecs_service.prod_order.name
   }
 }
+
+output "prod_log_group_names" {
+  description = "Map of PROD CloudWatch Log Group names keyed by service"
+  value       = { for k, lg in aws_cloudwatch_log_group.prod_logs : k => lg.name }
+}

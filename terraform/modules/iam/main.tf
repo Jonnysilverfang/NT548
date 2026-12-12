@@ -379,7 +379,13 @@ resource "aws_iam_policy" "gha_prod_infra_policy" {
           "logs:ListTagsForResource",
           "logs:PutRetentionPolicy",
           "logs:TagResource",
-          "logs:DeleteLogGroup"
+          "logs:DeleteLogGroup",
+          "logs:PutMetricFilter",
+          "logs:DescribeMetricFilters",
+          "logs:DeleteMetricFilter",
+          "logs:PutSubscriptionFilter",
+          "logs:DescribeSubscriptionFilters",
+          "logs:DeleteSubscriptionFilter"
         ]
         Resource = "*"
       },
@@ -398,6 +404,26 @@ resource "aws_iam_policy" "gha_prod_infra_policy" {
         Resource = [
           "arn:aws:s3:::nt548-terraform-state-${data.aws_caller_identity.current.account_id}",
           "arn:aws:s3:::nt548-terraform-state-${data.aws_caller_identity.current.account_id}/*"
+        ]
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:CreateBucket",
+          "s3:DeleteBucket",
+          "s3:ListBucket",
+          "s3:Get*",
+          "s3:PutBucketVersioning",
+          "s3:PutEncryptionConfiguration",
+          "s3:PutBucketPublicAccessBlock",
+          "s3:PutBucketPolicy",
+          "s3:DeleteBucketPolicy",
+          "s3:PutLifecycleConfiguration",
+          "s3:PutBucketTagging"
+        ]
+        Resource = [
+          "arn:aws:s3:::nt548-logs-archive-${data.aws_caller_identity.current.account_id}",
+          "arn:aws:s3:::nt548-logs-archive-${data.aws_caller_identity.current.account_id}/*"
         ]
       },
       {
@@ -461,6 +487,19 @@ resource "aws_iam_policy" "gha_prod_infra_policy" {
           "iam:GetOpenIDConnectProvider"
         ]
         Resource = "*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "iam:CreateRole",
+          "iam:DeleteRole",
+          "iam:PutRolePolicy",
+          "iam:DeleteRolePolicy",
+          "iam:TagRole",
+          "iam:UntagRole",
+          "iam:PassRole"
+        ]
+        Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/nt548-log-archiver-role"
       },
       {
         Effect = "Allow"

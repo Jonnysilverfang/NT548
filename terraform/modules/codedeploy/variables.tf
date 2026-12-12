@@ -62,3 +62,9 @@ variable "ecs_service_names" {
   type        = map(string)
   description = "Map of PROD ECS service names keyed by service"
 }
+
+variable "alarm_actions" {
+  type        = list(string)
+  description = "Optional list of SNS topic ARNs notified when CodeDeploy 5XX alarms change state"
+  default     = []
+}
