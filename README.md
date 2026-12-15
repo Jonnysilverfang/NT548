@@ -1,18 +1,50 @@
 # NT548 — AWS ECS Microservices & Multi-Environment DevSecOps (Infrastructure)
 
-> 📌 **Phân tách Repository**:
-> - **Repository Hạ tầng (Infra)**: [Jonnysilverfang/NT548](https://github.com/Jonnysilverfang/NT548) (Repository hiện tại)
-> - **Repository Ứng dụng (Application)**: [Kien-devops/NT548-APP](https://github.com/Kien-devops/NT548-APP)
+![AWS](https://img.shields.io/badge/AWS-ap--southeast--2-232F3E?style=flat-square&logo=amazonaws&logoColor=white)
+![Terraform](https://img.shields.io/badge/Terraform-IaC_Modules-7B42BC?style=flat-square&logo=terraform&logoColor=white)
+![Amazon ECS](https://img.shields.io/badge/Amazon_ECS-Fargate_%26_Spot-FF9900?style=flat-square&logo=amazonecs&logoColor=white)
+![CodeDeploy](https://img.shields.io/badge/AWS_CodeDeploy-Blue%2FGreen-1D8102?style=flat-square)
+![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-OIDC_CI%2FCD-2088FF?style=flat-square&logo=githubactions&logoColor=white)
+![OpenTelemetry](https://img.shields.io/badge/Observability-ADOT_%7C_X--Ray_%7C_CloudWatch-000000?style=flat-square&logo=opentelemetry&logoColor=white)
 
-Nền tảng microservices chạy trên **Amazon ECS Fargate**, quản lý bằng **Terraform** theo kiến trúc **3 môi trường đầy đủ (`shared`, `dev`, `prod`)**, triển khai tự động qua **GitHub Actions + AWS IAM OIDC** (không phụ thuộc AWS CodeBuild / CodePipeline).
+> **Phân tách Repository**
+> - **Infrastructure (Repo hiện tại)**: [Jonnysilverfang/NT548](https://github.com/Jonnysilverfang/NT548)
+> - **Application (Microservices)**: [Kien-devops/NT548-APP](https://github.com/Kien-devops/NT548-APP)
+> - **Live Domain (PROD & Cookie-routed DEV)**: `https://devopsss.site` (AWS Account `352031151485`, Region `ap-southeast-2`)
 
-- **DEV** và **PROD** chạy **song song trên cùng 1 Shared ALB (`nt548-shared-alb`)**:
-  - **DEV**: Mô hình tối ưu chi phí (`FARGATE_SPOT`, `256 CPU / 512 MB`, không ADOT sidecar, log retention 7 ngày, database riêng `nt548_dev`), định tuyến qua header `Cookie: nt548-test=true` (ALB Priority `10–13`).
-  - **PROD**: Mô hình đầy đủ (`FARGATE` On-Demand, `512 CPU / 1024 MB` cho backend + ADOT Collector sidecar → X-Ray & CloudWatch EMF, log retention 14 ngày, database `nt548`), định tuyến mặc định trên port `:80` (ALB Priority `100–102`).
+Nền tảng microservices chạy trên **Amazon ECS Fargate**, quản lý hoàn toàn bằng **Terraform** (12 reusable modules) theo kiến trúc **3 môi trường (`shared`, `dev`, `prod`)**, triển khai tự động qua **GitHub Actions + AWS IAM OIDC** (không phụ thuộc AWS CodeBuild / CodePipeline).
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Ứng dụng Live qua HTTPS (<code>https://devopsss.site</code>)</strong><br />
+      <img src="./docs/evidence/16b-app-live-https-dashboard.png" alt="App Live HTTPS Dashboard" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Shared ALB Resource Map — 8/8 Targets Healthy (PROD &amp; DEV)</strong><br />
+      <img src="./docs/evidence/15b-alb-resource-map-healthy.jpg" alt="Shared ALB Resource Map Healthy" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Kiến trúc 3 Môi trường & GitHub Actions + AWS OIDC
+## 1. So sánh Môi trường (`DEV` vs `PROD` trên cùng Shared ALB)
+
+Cả **DEV** và **PROD** chạy song song trên cùng **Shared ALB (`nt548-shared-alb`)** với 3 listeners (`:443` HTTPS via ACM + Route 53, `:80` HTTP redirect → `:443`, `:8080` Test Listener cho CodeDeploy):
+
+| Thành phần | Môi trường DEV | Môi trường PROD |
+| :--- | :--- | :--- |
+| **Compute & Capacity** | `FARGATE_SPOT` (`256 CPU / 512 MB`) | `FARGATE` On-Demand (`512 CPU / 1024 MB`) |
+| **Observability Sidecar** | Không bật (tối ưu chi phí) | **ADOT Collector** sidecar (`nt548-prod-observability`) → X-Ray & CloudWatch EMF |
+| **ALB Routing** | `Cookie: nt548-test=true` (Priority `10–13`) | Default HTTPS `:443` / HTTP `:80` (Priority `100–102`) |
+| **Deployment Strategy** | ECS Rolling (`DEPLOY_MODE=ecs`) + **Auto `1 -> 0`** sau smoke test | **AWS CodeDeploy Blue/Green** (`nt548-prod-ecs`, 4 cặp TG `*-grn`, Lambda hook `:8080`, 5XX auto-rollback) |
+| **Database (RDS MySQL)** | Schema `nt548_dev` trên `nt548-mysql` (`db.t4g.micro`, Private) | Schema `nt548` trên `nt548-mysql` (`db.t4g.micro`, Private) |
+| **Logs & Monitoring** | CloudWatch Logs retention `7 ngày` | Retention `14 ngày` + **Lambda `nt548-log-archiver` → S3** + Dashboard & 29 Alarms → SNS |
+
+---
+
+## 2. Kiến trúc Tổng thể & CI/CD (GitHub Actions + AWS OIDC)
 
 ```text
                                      Developer
@@ -35,53 +67,272 @@ Nền tảng microservices chạy trên **Amazon ECS Fargate**, quản lý bằn
    │ 5. Terraform Apply (tfplan)        │       │ 3. Build & Push DEV │      │ 3. Build & Push PROD ECR │
    └─────────────────┬──────────────────┘       │ 4. Security Gate    │      │ 4. ECR Scan (C=0, H=0)   │
                      │                          │    (ECR C=0, H=0)   │      │ 5. SNS Email + Env Gate  │
-                     │                          │ 5. Selective DEV    │      │ 6. Selective Parallel    │
-                     │                          │    Rolling Deploy   │      │    PROD Rolling Deploy   │
-                     │                          │ 6. Cookie SmokeTest │      └────────────┬─────────────┘
-                     ▼                          └──────────┬──────────┘                   │
+                     │                          │ 5. Scale 1 + Deploy │      │ 6. CodeDeploy Blue/Green │
+                     │                          │ 6. Cookie SmokeTest │      │    (:8080 Hook + 5XX     │
+                     │                          │ 7. Auto Scale -> 0  │      │     Auto-Rollback)       │
+                     ▼                          └──────────┬──────────┘      └────────────┬─────────────┘
          Shared AWS Infrastructure ◄───────────────────────┴──────────────────────────────┘
-         (VPC, RDS MySQL [nt548 + nt548_dev], ECR, IAM OIDC, Shared ALB, ECS Cluster: nt548-cluster)
+         (VPC, RDS MySQL [nt548 + nt548_dev], 9 ECR Repos, IAM OIDC & Service Roles,
+          Route53 + ACM [devopsss.site], Shared ALB [:80/:443/:8080], ECS Cluster: nt548-cluster)
                      │
-                     ├──► Shared ALB (HTTP :80)
+                     ├──► Shared ALB (:443 HTTPS / :80 HTTP / :8080 Test)
                      │      ├─ Cookie: nt548-test=true (P10-13) ──► DEV ECS (Fargate Spot, 256/512)
-                     │      └─ Default traffic (P100-102)       ──► PROD ECS (Fargate, 512/1024 + ADOT)
+                     │      └─ Default traffic (P100-102)       ──► PROD ECS (Blue/Green Target Groups)
+                     │                                               └─ Lambda API Validator (:8080)
                      │
-                     └──► ECS Fargate Tasks ──► CloudWatch Logs & X-Ray / EMF
+                     └──► ECS Fargate Tasks (PROD + ADOT Sidecar)
+                            ├──► CloudWatch Logs ──► Lambda nt548-log-archiver ──► S3 Archive
+                            └──► X-Ray & CloudWatch Dashboard / Alarms ──► SNS nt548-system-alerts
 ```
 
 ---
 
-## Chi tiết 3 Workflows CI/CD
+## 3. Chi tiết 3 Workflows CI/CD & Minh chứng Chạy thực tế
 
-### 1. `infra-pipeline.yml` (Repo `NT548`, nhánh `main`)
-1. `detect-infra-changes.sh`: Bỏ qua nếu chỉ sửa `*.md` / `docs/*`. Tự động nhận diện thay đổi ở `prod`, `dev`, `shared`, `modules/*`, `.github/workflows/*`.
-2. `terraform-pipeline.sh fmt` & `checkov`: Kiểm tra định dạng HCL và quét bảo mật IaC (SAST).
-3. `terraform-pipeline.sh validate/plan` cho các môi trường bị ảnh hưởng (`prod`, `dev`).
-4. Gửi email thông báo qua **SNS Topic `nt548-prod-infra-approval`** kèm link GitHub Actions Run.
-5. Chờ phê duyệt thủ công tại **GitHub Environment `prod-infra`** (Required Reviewers), sau đó chạy `terraform-pipeline.sh apply`.
+| Workflow | Repo & Branch | Quy trình chính | Approval & Security Gate |
+| :--- | :--- | :--- | :--- |
+| **`infra-pipeline.yml`** | `NT548` (`main`) | `detect-infra-changes.sh` → `fmt` / `checkov` / `validate` / `plan` → `apply` | Checkov SAST + SNS `nt548-prod-infra-approval` + GitHub Env `prod-infra` |
+| **`dev-pipeline.yml`** | `NT548-APP` (`dev`) | `detect-changes.sh` → selective test/build/push DEV ECR → scale `0 -> 1` → cookie smoke test → auto `1 -> 0` | ECR Vulnerability Scan (`CRITICAL=0, HIGH=0`) |
+| **`prod-app.yml`** | `NT548-APP` (`main`) | `detect-changes.sh` → selective test/build/push PROD ECR → `imagedefinitions-*.json` → CodeDeploy Blue/Green | ECR Scan (`C=0, H=0`) + SNS `nt548-prod-deployment-approval` + GitHub Env `prod-app` + Lambda `:8080` Hook |
 
-### 2. `dev-pipeline.yml` (Repo `NT548-APP`, nhánh `dev`)
-1. `detect-changes.sh`: Chỉ định chính xác service thay đổi (`frontend`, `user`, `product`, `order`, `database`).
-2. Chạy unit tests, build Docker image với tag 7 ký tự commit SHA và push lên **DEV ECR** chỉ cho service thay đổi.
-3. **Security Gate**: `check-service-scan.sh` kiểm tra ECR vulnerability scan bắt buộc `CRITICAL=0` và `HIGH=0`.
-4. **Selective Parallel Rolling Deploy**: Chạy `ENVIRONMENT=dev scripts/prod-deploy.sh` cập nhật trực tiếp các service `nt548-dev-*` đang chạy song song.
-5. **Cookie Smoke Test**: Chạy `scripts/dev-smoke-test.sh` kiểm tra `/health`, Login, Products, Orders qua `Cookie: nt548-test=true`.
-
-### 3. `prod-app.yml` (Repo `NT548-APP`, nhánh `main`)
-1. `detect-changes.sh` → selective unit tests → build & push **PROD ECR** → `check-service-scan.sh` (`C=0, H=0`).
-2. Sinh `imagedefinitions-<service>.json` (giữ nguyên image URI đang chạy cho service không đổi).
-3. Gửi email thông báo qua **SNS Topic `nt548-prod-deployment-approval`** kèm `SCAN_SUMMARY` và link GitHub Actions Run.
-4. Chờ phê duyệt thủ công tại **GitHub Environment `prod-app`** (Required Reviewers), sau đó chạy `ENVIRONMENT=prod scripts/prod-deploy.sh`.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong><code>infra-pipeline.yml</code> — Terraform Plan, Checkov &amp; Manual Approval Apply</strong><br />
+      <img src="./docs/evidence/08-gha-infra-pipeline.png" alt="GHA Infra Pipeline" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong><code>dev-pipeline.yml</code> — Selective Build, Security Gate &amp; Auto Scale 1 → 0</strong><br />
+      <img src="./docs/evidence/09-gha-dev-pipeline.png" alt="GHA DEV Pipeline" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong><code>prod-app.yml</code> — PROD ECR Scan &amp; Manual Approval Gate</strong><br />
+      <img src="./docs/evidence/10-gha-prod-app-pipeline.png" alt="GHA PROD App Pipeline" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>AWS CodeDeploy Blue/Green (<code>nt548-prod-ecs</code> — 4/4 Succeeded)</strong><br />
+      <img src="./docs/evidence/12-codedeploy-deployment-groups.jpg" alt="CodeDeploy Deployment Groups" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Cấu trúc Repository Hạ tầng (NT548)
+## 4. Minh chứng Hạ tầng & Vận hành Thực tế (AWS Console)
+
+### 4.1. Networking, Database, DNS, TLS & Shared ALB
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>VPC Resource Map (<code>NT548-vpc</code>, <code>10.0.0.0/16</code>, 2 AZs)</strong><br />
+      <img src="./docs/evidence/01-vpc-resource-map.jpg" alt="VPC Resource Map" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>RDS MySQL (<code>nt548-mysql</code>, <code>db.t4g.micro</code>, Private)</strong><br />
+      <img src="./docs/evidence/02-rds-mysql.jpg" alt="RDS MySQL" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Route 53 Hosted Zone (<code>devopsss.site</code> Alias → ALB)</strong><br />
+      <img src="./docs/evidence/03-route53-devopsss-site.jpg" alt="Route53 Hosted Zone" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>AWS Certificate Manager (<code>devopsss.site</code> — Issued)</strong><br />
+      <img src="./docs/evidence/03b-acm-certificate-devopsss-site.png" alt="ACM Certificate" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Shared ALB Listeners (<code>:80</code> Redirect, <code>:443</code> HTTPS, <code>:8080</code> Test)</strong><br />
+      <img src="./docs/evidence/04a-alb-listeners.jpg" alt="ALB Listeners" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Shared ALB Resource Map (Listeners → Rules → Target Groups)</strong><br />
+      <img src="./docs/evidence/04b-alb-resource-map.jpg" alt="ALB Resource Map" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <strong>12 Target Groups (4 DEV + 4 PROD Blue + 4 PROD Green)</strong><br />
+      <img src="./docs/evidence/15a-alb-target-groups-list.jpg" alt="ALB Target Groups List" width="85%" />
+    </td>
+  </tr>
+</table>
+
+### 4.2. Compute (ECS Fargate + ADOT Sidecar) & Ứng dụng Live HTTPS
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>ECS Cluster <code>nt548-cluster</code> — 8/8 Services <code>1/1 Running</code></strong><br />
+      <img src="./docs/evidence/14a-ecs-cluster-services-running.jpg" alt="ECS Cluster Services Running" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>ECS PROD Task — 2 Containers <code>Running</code> (App + ADOT Sidecar)</strong><br />
+      <img src="./docs/evidence/14b-ecs-prod-task-adot-sidecar.png" alt="ECS PROD Task ADOT Sidecar" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <strong>Trang đăng nhập HTTPS Live (<code>https://devopsss.site/login.html</code>)</strong><br />
+      <img src="./docs/evidence/16a-app-live-https-login.jpg" alt="App Live HTTPS Login" width="85%" />
+    </td>
+  </tr>
+</table>
+
+### 4.3. Observability: CloudWatch, X-Ray Distributed Tracing & S3 Log Archive
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>CloudWatch Dashboard (<code>nt548-observability-dashboard</code>)</strong><br />
+      <img src="./docs/evidence/17-cloudwatch-dashboard.jpg" alt="CloudWatch Dashboard" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>CloudWatch Alarms (29 Alarms <code>OK</code>, SNS Actions enabled)</strong><br />
+      <img src="./docs/evidence/13-cloudwatch-alarms.jpg" alt="CloudWatch Alarms" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>X-Ray Trace Map (<code>user</code> / <code>product</code> / <code>order</code> → RDS &amp; Lambda)</strong><br />
+      <img src="./docs/evidence/18c-xray-trace-map.png" alt="X-Ray Trace Map" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>CloudWatch / X-Ray Traces List (<code>200 OK</code>, <code>0.001s–0.002s</code>)</strong><br />
+      <img src="./docs/evidence/18b-xray-traces-list.jpg" alt="X-Ray Traces List" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>X-Ray Query Refiners (<code>106 traces retrieved</code>)</strong><br />
+      <img src="./docs/evidence/18a-xray-traces-nodes.jpg" alt="X-Ray Traces Nodes" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>S3 Log Archive (<code>logs/env=prod/</code> — 4 Services)</strong><br />
+      <img src="./docs/evidence/19a-s3-log-archive-services.png" alt="S3 Log Archive Services" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <strong>S3 Log Archive Objects (<code>year=2026/month=12/day=15/hour=12/*.jsonl.gz</code> từ Lambda <code>nt548-log-archiver</code>)</strong><br />
+      <img src="./docs/evidence/19b-s3-log-archive-jsonl-gz.jpg" alt="S3 Log Archive JSONL GZ" width="85%" />
+    </td>
+  </tr>
+</table>
+
+### 4.4. Security: IAM OIDC, ECR, Secrets Manager, S3 & SNS
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>8 IAM Roles Least-Privilege (<code>nt548-*</code>)</strong><br />
+      <img src="./docs/evidence/05a-iam-roles-overview.png" alt="IAM Roles Overview" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>9 Private ECR Repositories (Immutable Tags &amp; AES-256)</strong><br />
+      <img src="./docs/evidence/06-ecr-repositories.jpg" alt="ECR Repositories" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>AWS Secrets Manager (<code>nt548/app-secrets</code> &amp; RDS Secret)</strong><br />
+      <img src="./docs/evidence/07a-secrets-manager-overview.png" alt="Secrets Manager Overview" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Amazon S3 Buckets (Terraform State, Artifacts, Logs Archive)</strong><br />
+      <img src="./docs/evidence/07d-s3-buckets-overview.jpg" alt="S3 Buckets Overview" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Amazon SNS Topics (<code>prod-infra</code>, <code>prod-deployment</code>, <code>system-alerts</code>)</strong><br />
+      <img src="./docs/evidence/11a-sns-topics-overview.png" alt="SNS Topics Overview" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Amazon SNS Subscription (<code>nt548-system-alerts</code> — Confirmed)</strong><br />
+      <img src="./docs/evidence/11b-sns-system-alerts-subscription.png" alt="SNS System Alerts Subscription" width="100%" />
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>Chi tiết 8 IAM Role Policies &amp; 2 Secrets Manager Details (10 ảnh bổ sung)</strong></summary>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong><code>nt548-codedeploy-hook-lambda-role</code></strong><br />
+      <img src="./docs/evidence/05b-iam-role-codedeploy-hook-lambda.png" alt="CodeDeploy Hook Lambda Role" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong><code>nt548-codedeploy-service-role</code></strong><br />
+      <img src="./docs/evidence/05c-iam-role-codedeploy-service.png" alt="CodeDeploy Service Role" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong><code>nt548-ecs-task-execution-role</code></strong><br />
+      <img src="./docs/evidence/05d-iam-role-ecs-task-execution.png" alt="ECS Task Execution Role" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong><code>nt548-ecs-task-role</code></strong><br />
+      <img src="./docs/evidence/05e-iam-role-ecs-task.png" alt="ECS Task Role" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong><code>nt548-gha-dev-role</code> (OIDC)</strong><br />
+      <img src="./docs/evidence/05f-iam-role-gha-dev.png" alt="GHA DEV Role" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong><code>nt548-gha-prod-app-role</code> (OIDC)</strong><br />
+      <img src="./docs/evidence/05g-iam-role-gha-prod-app.png" alt="GHA PROD App Role" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong><code>nt548-gha-prod-infra-role</code> (OIDC)</strong><br />
+      <img src="./docs/evidence/05h-iam-role-gha-prod-infra.png" alt="GHA PROD Infra Role" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong><code>nt548-log-archiver-role</code></strong><br />
+      <img src="./docs/evidence/05i-iam-role-log-archiver.png" alt="Log Archiver Role" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>RDS Managed Secret</strong><br />
+      <img src="./docs/evidence/07b-secret-rds-managed.png" alt="RDS Managed Secret" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Application Secret (<code>nt548/app-secrets</code>)</strong><br />
+      <img src="./docs/evidence/07c-secret-app-secrets.png" alt="App Secrets" width="100%" />
+    </td>
+  </tr>
+</table>
+
+</details>
+
+---
+
+## 5. Cấu trúc Repository Hạ tầng (`NT548`)
 
 ```text
 .
 ├── .github/workflows/
 │   └── infra-pipeline.yml          # GitHub Actions CI/CD cho Terraform (Plan -> SNS/Approve -> Apply)
-├── observability/                  # ADOT Collector config & Dockerfile (dùng cho PROD sidecars)
+├── docs/
+│   ├── evidence/                   # 39 ảnh minh chứng AWS Console, CI/CD, Live HTTPS & Observability
+│   └── van-dap/                    # Tài liệu báo cáo và ôn tập vấn đáp (NT548)
+├── lambda/
+│   ├── codedeploy_hook/            # Lambda kiểm thử API trên Test Listener (:8080) trước khi shift traffic
+│   └── log_archiver/               # Lambda nén & lưu trữ CloudWatch Logs từ ECS sang S3
+├── observability/                  # ADOT Collector config & Dockerfile (ECR nt548-prod-observability)
 ├── scripts/
 │   ├── detect-infra-changes.sh     # Git diff change detection cho hạ tầng
 │   ├── setup-new-account.sh        # Bootstrap AWS account mới (State S3, Secrets, tfvars)
@@ -90,31 +341,31 @@ Nền tảng microservices chạy trên **Amazon ECS Fargate**, quản lý bằn
 └── terraform/
     ├── bootstrap/                  # Remote-state S3 bucket cho từng AWS account
     ├── environments/
-    │   ├── shared/                 # VPC, RDS MySQL, Shared ALB, ECR (DEV+PROD), IAM OIDC Roles
+    │   ├── shared/                 # VPC, RDS MySQL, ACM, Route53, Shared ALB (:80/:443/:8080), 9 ECR repos, IAM OIDC & service roles, Artifacts S3
     │   ├── dev/                    # Persistent lightweight DEV (TG, Cookie Rules, 256/512 Spot ECS)
-    │   └── prod/                   # PROD ECS (512/1024 + ADOT) và SNS Approval Topics
-    └── modules/                    # Reusable Terraform modules (alb, ecr, ecs, iam, vpc, rds, sns, acm, route53)
+    │   └── prod/                   # PROD ECS (512/1024 + ADOT), CodeDeploy Blue/Green, Log Pipeline, Centralized Monitoring, 3 SNS Topics
+    └── modules/                    # Reusable Terraform modules (acm, alb, codedeploy, ecr, ecs, iam, log-pipeline, monitoring, rds, route53, sns, vpc)
 ```
 
 ---
 
-## Hướng dẫn Chuyển đổi / Triển khai Terraform
+## 6. Hướng dẫn Chuyển đổi / Triển khai Terraform
 
 ### Trường hợp A: Chuyển đổi trên AWS Account đang chạy (từ CodeBuild/CodePipeline sang GitHub Actions)
 
-> ⚠️ **Quan trọng về thứ tự `apply`**: Vì `dev` và `prod` cũ đang tham chiếu output `codebuild_*` và `codepipeline_*` từ `shared`, cần chạy theo thứ tự **`prod` → `dev` → `shared` → `dev`** để gỡ tham chiếu cũ trước khi xóa IAM roles cũ:
+> **Quan trọng về thứ tự `apply`**: Vì `dev` và `prod` cũ từng tham chiếu output `codebuild_*` và `codepipeline_*` từ `shared`, cần chạy theo thứ tự **`prod` → `dev` → `shared`** để gỡ tham chiếu cũ trước khi xóa IAM roles cũ:
 
 ```bash
 export AWS_REGION="ap-southeast-2"
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 STATE_BUCKET="nt548-terraform-state-${ACCOUNT_ID}"
 
-# 1. Xóa CodeBuild/CodePipeline khỏi PROD (giữ nguyên ECS PROD & SNS)
+# 1. Cập nhật PROD (gỡ CodeBuild/CodePipeline, giữ nguyên ECS PROD & SNS)
 terraform -chdir=terraform/environments/prod init -reconfigure \
   -backend-config="bucket=${STATE_BUCKET}" -backend-config="region=${AWS_REGION}"
 terraform -chdir=terraform/environments/prod apply
 
-# 2. Xóa CodeBuild/CodePipeline/Lambda khỏi DEV
+# 2. Cập nhật DEV (gỡ CodeBuild/CodePipeline/Lambda cũ)
 terraform -chdir=terraform/environments/dev init -reconfigure \
   -backend-config="bucket=${STATE_BUCKET}" -backend-config="region=${AWS_REGION}"
 terraform -chdir=terraform/environments/dev apply
@@ -143,27 +394,25 @@ Sau đó apply theo thứ tự: **`shared` → `prod` → `dev`** (vì `prod` t�
 
 ---
 
-## Cấu hình GitHub Actions (1 lần sau khi Apply Terraform)
+## 7. Cấu hình GitHub Actions (1 lần sau khi Apply Terraform)
 
 Lấy ARN của 3 IAM Roles từ `terraform -chdir=terraform/environments/shared output`:
 
-### 1. Repository Variables
-- **Trên repo `NT548`** (`Settings → Secrets and variables → Actions → Variables`):
+- **Repository Variables trên `NT548`** (`Settings → Secrets and variables → Actions → Variables`):
   - `AWS_REGION`: `ap-southeast-2`
   - `AWS_PROD_INFRA_ROLE_ARN`: `<output gha_prod_infra_role_arn>`
-- **Trên repo `NT548-APP`** (`Settings → Secrets and variables → Actions → Variables`):
+- **Repository Variables trên `NT548-APP`**:
   - `AWS_REGION`: `ap-southeast-2`
   - `AWS_DEV_ROLE_ARN`: `<output gha_dev_role_arn>`
   - `AWS_PROD_APP_ROLE_ARN`: `<output gha_prod_app_role_arn>`
-
-### 2. GitHub Environments (Manual Approval Gate)
-- Trên repo `NT548`: Tạo Environment **`prod-infra`** → bật **Required reviewers** và thêm người duyệt.
-- Trên repo `NT548-APP`: Tạo Environment **`prod-app`** → bật **Required reviewers** và thêm người duyệt.
-- Xác nhận email **Confirm subscription** từ AWS SNS cho 2 topic `nt548-prod-infra-approval` và `nt548-prod-deployment-approval`.
+- **GitHub Environments (Manual Approval Gate)**:
+  - Trên repo `NT548`: Tạo Environment **`prod-infra`** → bật **Required reviewers**.
+  - Trên repo `NT548-APP`: Tạo Environment **`prod-app`** → bật **Required reviewers**.
+  - Xác nhận email **Confirm subscription** từ AWS SNS cho cả 3 topic: `nt548-prod-infra-approval`, `nt548-prod-deployment-approval`, và `nt548-system-alerts`.
 
 ---
 
-## Verification
+## 8. Verification
 
 ```bash
 # Static validation
@@ -173,10 +422,10 @@ terraform -chdir=terraform/environments/dev init -backend=false && terraform -ch
 terraform -chdir=terraform/environments/prod init -backend=false && terraform -chdir=terraform/environments/prod validate
 checkov --config-file .checkov.yml
 
-# Kiểm tra song song PROD vs DEV trên cùng Shared ALB
-ALB_DNS=$(terraform -chdir=terraform/environments/prod output -raw alb_dns_name)
-curl -fsS "http://${ALB_DNS}/health"                                  # -> PROD
-curl -fsS -H 'Cookie: nt548-test=true' "http://${ALB_DNS}/health"      # -> DEV
+# Kiểm tra song song PROD vs DEV trên Shared ALB (HTTPS custom domain hoặc HTTP ALB DNS)
+ALB_DNS=$(terraform -chdir=terraform/environments/shared output -raw alb_dns_name)
+curl -fsS "https://devopsss.site/health" || curl -fsS "http://${ALB_DNS}/health"                          # -> PROD
+curl -fsS -H 'Cookie: nt548-test=true' "https://devopsss.site/health" || curl -fsS -H 'Cookie: nt548-test=true' "http://${ALB_DNS}/health"  # -> DEV
 ```
 
 ---
