@@ -30,9 +30,10 @@ module "sns_app" {
 }
 
 module "sns_alerts" {
-  source         = "../../modules/sns"
-  approval_email = var.alert_email
-  topic_name     = "nt548-system-alerts"
+  source            = "../../modules/sns"
+  approval_email    = var.alert_email
+  topic_name        = "nt548-system-alerts"
+  kms_master_key_id = null
 }
 
 # 2. ECS Cluster & PROD Services (24/7 Fleet with Rolling Deployment)
