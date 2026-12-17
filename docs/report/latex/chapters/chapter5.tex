@@ -1,0 +1,37 @@
+\section{Kết quả đạt được}
+Qua đồ án, nhóm đã xây dựng hệ thống triển khai microservices trên AWS với hạ tầng được quản lý bằng Terraform và quy trình CI/CD được tổ chức trên GitHub Actions. Bốn service Frontend, User, Product và Order chạy trên ECS Fargate, lưu image tại ECR và nhận request qua ALB.
+
+Các bước bảo mật được đặt trong quá trình phát hành: Checkov kiểm tra cấu hình hạ tầng, ECR scan kiểm tra image và GitHub Environment giữ bước phê duyệt trước khi triển khai PROD. OIDC cấp thông tin xác thực tạm thời cho workflow; Secrets Manager cung cấp secret cho ứng dụng. Nhờ đó, việc kiểm tra và cấp quyền trở thành một phần của quy trình triển khai.
+
+DEV và PROD được tổ chức theo nhu cầu sử dụng khác nhau. DEV dùng Fargate Spot và có bước giảm số task sau kiểm thử. PROD dùng CodeDeploy Blue/Green, kiểm tra API trên Green trước khi chuyển traffic. Với phần vận hành, CloudWatch Logs tập trung log, X-Ray hiển thị trace và S3 lưu trữ log nén để tiện tra cứu.
+
+\section{Kinh nghiệm thực hiện}
+\subsection{Quản lý hạ tầng và cấu hình}
+Một điểm nhóm rút ra là cần tổ chức hạ tầng theo quan hệ phụ thuộc. Các tài nguyên mạng, registry và IAM phải có trước khi triển khai ứng dụng. Tách state thành shared, DEV và PROD giúp cấu hình dễ theo dõi, nhưng khi cập nhật tài nguyên dùng chung vẫn phải xem ảnh hưởng tới cả hai môi trường.
+
+Việc sử dụng Terraform cũng giúp nhóm quản lý thống nhất các tài nguyên có quan hệ với nhau, như listener, target group, ECS service và security group. Khi có thay đổi, plan cho thấy các thao tác dự kiến để nhóm kiểm tra trước khi apply.
+
+\subsection{Tổ chức pipeline và phát hành}
+Các bước kiểm tra nên được đặt trước những thao tác tác động trực tiếp tới môi trường chạy. Trong hệ thống, image được quét trước khi deploy; PROD có bước người duyệt xác nhận; phiên bản Green được kiểm tra API trước khi nhận traffic. Mỗi bước xử lý một phần công việc và có log riêng để thuận tiện theo dõi.
+
+Triển khai theo từng service giúp giảm phần việc phải chạy lại khi chỉ một thành phần thay đổi. Tuy vậy, các service vẫn cần thống nhất API và cấu trúc dữ liệu khi nhiều phiên bản cùng hoạt động. Vì thế, thay đổi ứng dụng và thay đổi database cần được chuẩn bị cùng nhau.
+
+\subsection{Theo dõi ứng dụng sau triển khai}
+Log và trace phục vụ những nhu cầu khác nhau. Log giúp xem chi tiết sự kiện của một service; trace cho biết các bước thuộc cùng request và thời gian xử lý của từng bước. Việc thống nhất tên service, môi trường và trace ID giúp nhóm đi từ request có lỗi tới log liên quan nhanh hơn.
+
+Đối với tài nguyên DEV, giảm thời gian chạy task là cách tiết kiệm compute phù hợp với lịch kiểm thử. Các tài nguyên dùng chung như ALB và RDS vẫn được giữ để phục vụ hệ thống. Do đó, việc quản lý chi phí cần gắn với vòng đời sử dụng của từng nhóm tài nguyên.
+
+\section{Hướng phát triển}
+Trong các bước tiếp theo, nhóm có thể mở rộng hệ thống theo các hướng sau:
+\begin{itemize}
+\item Tự động hóa thêm thao tác quản lý tài nguyên dùng chung và chuẩn hóa cấu hình cho từng môi trường.
+\item Bổ sung kiểm thử nghiệp vụ cho luồng tạo đơn hàng, cập nhật sản phẩm và các trường hợp lỗi của API.
+\item Xây dựng kịch bản kiểm thử tải, theo dõi latency và error rate khi số request tăng.
+\item Tinh chỉnh dashboard, ngưỡng cảnh báo và sampling trace theo nhu cầu vận hành.
+\item Tăng mức tách biệt tài nguyên và quyền truy cập khi triển khai với quy mô lớn hơn.
+\end{itemize}
+
+\section{Kết luận}
+Đồ án giúp nhóm vận dụng kiến thức DevOps vào một hệ thống microservices cụ thể trên AWS. Quy trình triển khai kết nối từ mã nguồn, kiểm thử, quét bảo mật đến cập nhật ứng dụng và theo dõi sau triển khai. Terraform giúp quản lý hạ tầng thống nhất, GitHub Actions tự động hóa các bước xử lý, còn ECS Fargate và CodeDeploy đảm nhiệm việc vận hành và phát hành ứng dụng.
+
+Thông qua quá trình thực hiện, nhóm hiểu rõ hơn cách phối hợp giữa phát triển, triển khai và giám sát. Hệ thống là nền tảng để nhóm tiếp tục hoàn thiện kiểm thử, mở rộng chức năng và điều chỉnh cấu hình theo nhu cầu sử dụng thực tế.

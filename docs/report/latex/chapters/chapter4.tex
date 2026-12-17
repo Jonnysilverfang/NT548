@@ -1,0 +1,61 @@
+\section{Ứng dụng và hạ tầng sau triển khai}
+\subsection{Các service trên ECS và định tuyến ALB}
+Sau khi triển khai, các service Frontend, User, Product và Order xuất hiện trong ECS cluster theo hai môi trường DEV và PROD. Mỗi service được kết nối với target group tương ứng trên ALB. Trạng thái task và target giúp nhóm kiểm tra ứng dụng đã khởi chạy và có thể nhận request.
+
+Hình~\ref{fig:ecs-services} hiển thị các service đang chạy trên cluster. Khi cần kiểm thử DEV, pipeline tăng số task để các thành phần cùng hoạt động. Sau bước kiểm thử, workflow thực hiện scale-down các service DEV theo cấu hình.
+
+\evidence{14a-ecs-cluster-services-running.jpg}{Các service DEV và PROD trên ECS cluster.}{fig:ecs-services}
+
+ALB tiếp nhận request tại một địa chỉ chung và chuyển tới service theo rule đã cấu hình. Các đường dẫn API được đưa tới backend tương ứng; request có cookie \code{nt548-test=true} được chuyển vào DEV. Hình~\ref{fig:alb-evidence} cho thấy mối liên hệ giữa listener, rule và target group; các target đang phục vụ request hiển thị trạng thái healthy.
+
+\evidence{15b-alb-resource-map-healthy.jpg}{Định tuyến từ ALB tới các target group của ứng dụng.}{fig:alb-evidence}
+
+\subsection{Giao diện ứng dụng}
+Ứng dụng được truy cập qua tên miền HTTPS. Sau khi đăng nhập, người dùng mở được trang quản lý cửa hàng với các khu vực thông tin sản phẩm và đơn hàng. Giao diện trong Hình~\ref{fig:app-evidence} là điểm truy cập của người dùng tới hệ thống microservices phía sau ALB.
+
+\evidence{16b-app-live-https-dashboard.png}{Giao diện quản lý cửa hàng sau khi đăng nhập.}{fig:app-evidence}
+
+\section{Kết quả chạy pipeline}
+\subsection{Pipeline hạ tầng}
+Pipeline hạ tầng hoàn tất các job kiểm tra và triển khai trên GitHub Actions. Workflow kiểm tra định dạng Terraform, chạy Checkov, tạo plan và thực hiện apply sau bước duyệt. Việc lưu plan dưới dạng artifact giúp nhóm xem lại các tài nguyên thay đổi trước khi cập nhật môi trường.
+
+Khi quản lý hạ tầng theo cách này, các lần cập nhật đều gắn với mã nguồn và lịch sử chạy workflow. Nhóm có thể kiểm tra lỗi ở từng bước từ log của job, thay vì phải theo dõi nhiều thao tác rời rạc trên AWS Console.
+
+\subsection{Pipeline ứng dụng DEV}
+Hình~\ref{fig:dev-evidence} thể hiện một lượt pipeline DEV hoàn tất. Phần tổng hợp quét image hiển thị số lỗ hổng HIGH và CRITICAL bằng 0 cho các image được kiểm tra. Workflow tiếp tục triển khai ứng dụng và chạy smoke test trên môi trường DEV.
+
+Smoke test thực hiện theo thứ tự health check, đăng nhập, lấy danh sách sản phẩm và lấy danh sách đơn hàng. Request gửi kèm cookie DEV để đi đúng môi trường. Kiểm tra health xác nhận ứng dụng có phản hồi; bước đăng nhập lấy access token để gọi các API yêu cầu xác thực.
+
+\evidence{09-gha-dev-pipeline.png}{Pipeline DEV hoàn tất các bước kiểm tra, triển khai và smoke test.}{fig:dev-evidence}
+
+\begin{table}[htbp]\centering\smalltable
+\caption{Các bước smoke test trên môi trường DEV}\label{tab:smoke}
+\begin{tabularx}{\textwidth}{@{}P{2.7cm}P{4.8cm}X@{}}\toprule
+\textbf{Bước} & \textbf{Request} & \textbf{Nội dung kiểm tra}\\\midrule
+Health check & \code{GET /health} & Ứng dụng phản hồi HTTP 200\\
+Đăng nhập & \code{POST /api/users/login} & Phản hồi HTTP 200 và có access token\\
+Sản phẩm & \code{GET /api/products} & API trả về HTTP 200 với token đã nhận\\
+Đơn hàng & \code{GET /api/orders} & API trả về HTTP 200 với token đã nhận\\\bottomrule
+\end{tabularx}\end{table}
+
+Sau smoke test, bước kết thúc workflow gửi lệnh đưa số task DEV về 0. Khi chạy thủ công, nhóm có thể chọn giữ DEV hoạt động để kiểm tra tiếp. Cách tổ chức này phù hợp với môi trường chỉ cần sử dụng trong các đợt phát triển và kiểm thử.
+
+\subsection{Phê duyệt và triển khai PROD}
+Pipeline PROD tách bước build/quét image khỏi bước deploy. Khi các kiểm tra đầu vào hoàn tất, job deploy chờ phê duyệt tại Environment \code{prod-app}. Người duyệt xem thông tin phiên bản và kết quả scan trước khi cho phép tiếp tục. Giao diện phê duyệt được trình bày ở chương 3.
+
+CodeDeploy quản lý bốn deployment group tương ứng với bốn service. Hình~\ref{fig:codedeploy-evidence} hiển thị trạng thái Succeeded của các deployment trong danh sách. Mỗi service sử dụng cặp target group Blue/Green để tách bản đang phục vụ và bản mới. Lambda hook kiểm tra API qua test listener trước bước chuyển traffic.
+
+\evidence{12-codedeploy-deployment-groups.jpg}{Các deployment group của Frontend, User, Product và Order trên CodeDeploy.}{fig:codedeploy-evidence}
+
+\section{Kết quả thu thập trace và log}
+\subsection{Trace trên AWS X-Ray}
+X-Ray nhận trace từ các backend PROD. Danh sách trace hiển thị request, mã phản hồi và thời gian xử lý; nhóm có thể chọn từng request để xem các span và dependency liên quan. Hình~\ref{fig:trace-list} thể hiện các trace có phản hồi HTTP 200 cùng duration của từng request.
+
+\evidence{18b-xray-traces-list.jpg}{Danh sách request và thời gian xử lý được hiển thị trên X-Ray.}{fig:trace-list}
+
+Khi tìm nguyên nhân một API phản hồi chậm, nhóm có thể bắt đầu từ trace của request đó, xem thời gian ở service và các lời gọi xuống cơ sở dữ liệu. Service Map cung cấp góc nhìn tổng thể về quan hệ giữa các thành phần, còn span của từng request giúp thu hẹp vị trí cần kiểm tra.
+
+\subsection{Log tập trung và lưu trữ S3}
+Log của bốn service được ghi về CloudWatch Logs theo log group của từng môi trường. Cách chia nhóm này giúp tìm nhanh log của service khi có lỗi khởi động, lỗi API hoặc kết nối database. Các trường như route, status code, duration và trace ID hỗ trợ liên kết sự kiện ứng dụng với request trên X-Ray.
+
+Luồng lưu trữ chuyển log PROD từ CloudWatch qua Lambda sang S3. Các object \code{.jsonl.gz} được tổ chức theo môi trường, service và thời gian như Hình~\ref{fig:archive} ở chương 3. Nhóm có thể tìm log theo phân vùng thay vì phải giữ toàn bộ dữ liệu trong CloudWatch Logs trong thời gian dài.

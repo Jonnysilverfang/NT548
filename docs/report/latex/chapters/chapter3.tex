@@ -1,0 +1,75 @@
+\section{Tổ chức quy trình triển khai}
+
+Nhóm tổ chức CI/CD thành ba luồng: cập nhật hạ tầng, triển khai ứng dụng DEV và triển khai ứng dụng PROD. Mã hạ tầng và mã ứng dụng được quản lý riêng để mỗi loại thay đổi có quy trình kiểm tra phù hợp. GitHub Actions thực hiện các bước kiểm tra, build và điều phối triển khai; Terraform quản lý tài nguyên AWS; CodeDeploy đảm nhiệm phát hành Blue/Green cho PROD.
+
+Việc tách các luồng giúp nhóm kiểm soát rõ phạm vi của mỗi lần cập nhật. Thay đổi một service có thể được build và triển khai riêng, còn thay đổi hạ tầng phải qua bước lập kế hoạch trước khi áp dụng. Các bước kiểm tra bảo mật được đặt trước triển khai để chặn sớm những phiên bản không đạt điều kiện phát hành.
+
+\section{Chuẩn bị hạ tầng và kết nối GitHub với AWS}
+
+Quá trình triển khai bắt đầu bằng việc tạo bucket lưu Terraform state, khai báo vùng AWS và các biến cấu hình. Nhóm khởi tạo tài nguyên theo thứ tự \code{shared}, \code{prod}, sau đó \code{dev}. Tầng shared cung cấp mạng, ALB, RDS, ECR và IAM. Tầng PROD tạo ECS cluster cùng các thành phần vận hành dùng chung; tầng DEV sử dụng các tài nguyên này để tạo service và rule định tuyến riêng \cite{terraform}.
+
+Sau khi hạ tầng được tạo, nhóm khởi tạo schema \code{nt548_dev} trên RDS và đưa các image ứng dụng đầu tiên lên ECR. ECS service được tăng số task sau khi image và các tài nguyên phụ thuộc đã sẵn sàng. Các giá trị nhạy cảm như mật khẩu ứng dụng được lưu trong Secrets Manager và truyền vào container qua tham chiếu secret.
+
+Để GitHub Actions truy cập AWS, nhóm sử dụng OpenID Connect (OIDC). GitHub cấp token cho workflow; AWS Security Token Service kiểm tra trust policy rồi cấp thông tin xác thực tạm thời cho role tương ứng. Hệ thống có ba role phục vụ DEV, triển khai ứng dụng PROD và quản lý hạ tầng PROD. Trust policy gắn role với repository, nhánh hoặc GitHub Environment được phép sử dụng \cite{oidc}.
+
+Hai Environment \code{prod-infra} và \code{prod-app} được dùng cho bước phê duyệt. Required reviewers là thiết lập quyết định job có phải chờ người duyệt trước khi chạy. SNS gửi email chứa thông tin lượt chạy để người phụ trách mở kế hoạch hoặc phiên bản cần duyệt ngay từ thông báo.
+
+\section{Pipeline hạ tầng}
+
+Workflow hạ tầng chạy khi có thay đổi trên nhánh \code{main} hoặc khi nhóm kích hoạt thủ công. Đầu tiên, script phát hiện thay đổi xác định phần cấu hình liên quan đến DEV và PROD. Thay đổi riêng một môi trường chỉ kích hoạt luồng tương ứng; thay đổi module dùng chung, script hoặc cấu hình kiểm tra sẽ mở rộng phạm vi xử lý. Cách tổ chức này giảm các bước chạy lặp lại khi nhóm chỉ sửa một phần nhỏ của hệ thống.
+
+Pipeline lần lượt thực hiện kiểm tra định dạng bằng \code{terraform fmt -check -recursive}, quét Checkov, kiểm tra cấu hình bằng \code{terraform validate} và tạo kế hoạch bằng \code{terraform plan}. Kế hoạch được lưu dưới hai dạng: bản văn bản để đọc các tài nguyên sẽ thay đổi và file nhị phân \code{tfplan} để dùng ở bước apply. Artifact của lượt chạy được giữ trong bảy ngày \cite{terraform,checkov}.
+
+Sau khi plan hoàn tất, SNS gửi yêu cầu duyệt. Job apply sử dụng Environment \code{prod-infra}, tải lại file kế hoạch và áp dụng đúng plan đã được tạo. Nhờ đó, người duyệt có thể xem nội dung thay đổi trước khi Terraform thực hiện thao tác trên AWS. Nhóm concurrency của workflow giữ các lượt cập nhật hạ tầng chạy tuần tự, kết hợp với cơ chế khóa state để hạn chế xung đột.
+
+\evidence{08-gha-infra-pipeline.png}{Pipeline hạ tầng thực hiện kiểm tra, lập kế hoạch và áp dụng Terraform.}{fig:infra-workflow}
+
+\section{Kiểm tra bảo mật trong pipeline}
+
+\subsection{Quét cấu hình Terraform bằng Checkov}
+
+Checkov phân tích các module và cấu hình môi trường để phát hiện những thuộc tính hạ tầng cần chú ý về bảo mật. Công cụ được chạy trước bước tạo plan; lỗi quét làm bước kiểm tra dừng và ngăn luồng tiếp tục. Những ngoại lệ phục vụ cấu hình lab được ghi ngay tại tài nguyên bằng \code{checkov:skip} cùng lý do xử lý \cite{checkov}.
+
+Đặt kiểm tra IaC trong pipeline giúp nhóm rà soát cấu hình khi thay đổi được đưa vào hệ thống quản lý phiên bản. Kết quả quét xuất hiện cùng các bước fmt và validate, thuận tiện cho việc sửa cấu hình trước khi gửi yêu cầu áp dụng hạ tầng.
+
+\subsection{Quét image và điều kiện phát hành}
+
+Các image được lưu trong ECR riêng cho DEV và PROD, với tag lấy từ mã phiên bản Git. Pipeline chọn những service có thay đổi để kiểm thử, build và push. Sau đó, script Bash gọi ECR để chờ kết quả quét của image/tag tương ứng. Script kiểm tra tối đa 60 lần, mỗi lần cách nhau năm giây; hết thời gian chờ mà scan chưa hoàn tất thì bước triển khai bị dừng \cite{ecr}.
+
+Khi ECR trả trạng thái \code{COMPLETE}, script đọc số lỗ hổng theo mức độ. Điều kiện phát hành là \code{HIGH=0} và \code{CRITICAL=0}. Nếu một trong hai giá trị lớn hơn 0, image bị chặn. Với image vượt qua kiểm tra, pipeline lưu bản tổng hợp kết quả để nhóm xem lại tag và số phát hiện theo từng mức độ.
+
+Quét image và kiểm thử API được bố trí ở hai thời điểm khác nhau. ECR gate kiểm tra image trước khi triển khai; Lambda hook kiểm tra API của phiên bản Green khi container mới đã chạy và chuẩn bị nhận traffic PROD. Hai bước này bổ sung cho nhau trong quy trình phát hành.
+
+\section{Pipeline DEV và smoke test}
+
+Workflow DEV chạy trên nhánh \code{dev}. Script phát hiện thay đổi xác định các service cần xử lý trong Frontend, User, Product và Order. Thay đổi các thành phần CI/CD dùng chung kích hoạt kiểm tra toàn bộ ứng dụng. Sau bước kiểm thử và build, job security gate kiểm tra image trên ECR trước khi cho phép chuyển sang triển khai.
+
+Job deploy cập nhật revision của service thay đổi bằng ECS rolling, đồng thời đưa bốn service DEV về \code{desired_count=1}. Các service cùng hoạt động để phục vụ luồng kiểm thử. Khi ECS ổn định, smoke test gửi cookie \code{nt548-test=true}; ALB dựa vào cookie này để chuyển request tới các target group DEV.
+
+Smoke test thực hiện bốn bước:
+\begin{enumerate}
+\item Gọi \code{/health} để kiểm tra khả năng phản hồi của ứng dụng.
+\item Đăng nhập qua User service và lấy access token.
+\item Gọi API danh sách sản phẩm với token đã nhận.
+\item Gọi API danh sách đơn hàng và kiểm tra mã phản hồi.
+\end{enumerate}
+
+Chuỗi kiểm tra này đi qua đường truy cập ứng dụng trên ALB, từ đăng nhập đến các API cần xác thực. Pipeline kiểm tra HTTP 200 và sự hiện diện của token để xác định các bước có đáp ứng điều kiện hay không.
+
+Bước dọn dẹp được đặt với điều kiện \code{always()}, gửi yêu cầu đưa bốn service DEV về \code{desired_count=0} sau lượt kiểm thử. Khi chạy thủ công, nhóm có thể chọn giữ DEV hoạt động để tiếp tục kiểm tra. ECS service, target group, rule ALB và dữ liệu vẫn được giữ lại; lần chạy sau chỉ cần khởi động lại task. Cách này giảm thời gian duy trì compute cho DEV mà vẫn giữ cấu hình môi trường sẵn sàng sử dụng.
+
+\section{Pipeline PROD và CodeDeploy Blue/Green}
+
+Workflow PROD chạy trên nhánh \code{main}. Các service thay đổi được kiểm thử, build và quét ECR trước khi tạo bộ image definitions. SNS gửi thông báo kèm tag và kết quả quét; job deploy sử dụng Environment \code{prod-app} để chờ người duyệt. Hình~\ref{fig:prod-approval} thể hiện bước chờ phê duyệt trong quy trình.
+
+\evidence{10-gha-prod-app-pipeline.png}{Bước phê duyệt trước khi triển khai ứng dụng lên PROD.}{fig:prod-approval}
+
+Sau phê duyệt, script lấy task definition đang hoạt động, thay image của container ứng dụng và đăng ký revision mới. Cấu hình của các container còn lại được giữ nguyên, bao gồm sidecar ADOT ở các backend. Script tạo AppSpec rồi gửi yêu cầu triển khai tới CodeDeploy theo từng service thay đổi \cite{codedeploy}.
+
+Mỗi service có một deployment group và một cặp target group Blue/Green. CodeDeploy tạo task set mới cho Green, sau đó dẫn test traffic qua listener cổng 8080. Hook \code{AfterAllowTestTraffic} gọi Lambda kiểm tra API trước bước chuyển traffic phục vụ người dùng. Frontend được kiểm tra health; User được kiểm tra đăng nhập; Product và Order được kiểm tra endpoint có token. Lambda lấy mật khẩu từ Secrets Manager và trả trạng thái kiểm tra về CodeDeploy.
+
+Cấu hình \code{ECSAllAtOnce} chuyển toàn bộ traffic ở bước phát hành. CodeDeploy được gắn cơ chế rollback khi deployment thất bại hoặc bị dừng bởi alarm. Alarm theo dõi tổng số phản hồi target 5XX của cặp Blue và Green, với ngưỡng ít nhất một lỗi trong một phút. Sau khi triển khai thành công, task set cũ được giữ thêm hai phút trước khi kết thúc \cite{codedeploy}.
+
+Các service được phát hành độc lập, vì vậy nhóm cần giữ API và thay đổi schema tương thích trong thời gian các phiên bản cùng tồn tại. Việc tổ chức theo từng service giúp thu hẹp phạm vi cập nhật và theo dõi trạng thái triển khai rõ hơn trên CodeDeploy.
+
+\input{chapters/observability}

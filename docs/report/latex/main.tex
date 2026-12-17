@@ -1,0 +1,39 @@
+\documentclass[12pt,a4paper]{report}
+\usepackage{uit-report}
+\usepackage{xurl}
+\usepackage{needspace}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\addbibresource{references/references.bib}
+\urlstyle{tt}
+\hypersetup{pdftitle={NT548 - CI/CD DevSecOps cho Microservices trên AWS},pdfauthor={Nguyễn Ngọc Minh; Nguyễn Trung Kiên; Nguyễn Minh Nhật}}
+\setlength{\emergencystretch}{3em}
+\setlength{\parskip}{4pt}
+\renewcommand{\tabularxcolumn}[1]{>{\raggedright\arraybackslash}p{#1}}
+\fancypagestyle{customfancy}{\fancyhf{}\fancyhead[L]{\small NT548.R11 -- CI/CD DevSecOps trên AWS}\fancyfoot[C]{\thepage}\renewcommand{\headrulewidth}{0.4pt}\renewcommand{\footrulewidth}{0.4pt}}
+\setlist{topsep=4pt,itemsep=2pt,parsep=0pt}
+\newcommand{\code}[1]{\nolinkurl{#1}}
+\newcommand{\sourcefile}[1]{\nolinkurl{#1}}
+\newcommand{\evidence}[3]{\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth,height=0.43\textheight,keepaspectratio]{img/evidence/#1}
+\caption{#2}\label{#3}\end{figure}}
+\newcommand{\smalltable}{\small\renewcommand{\arraystretch}{1.17}}
+\begin{document}
+\hypersetup{pageanchor=false}\input{misc/cover}\hypersetup{pageanchor=true}
+\pagenumbering{roman}
+\pagestyle{customfancy}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\thepage}\renewcommand{\headrulewidth}{0pt}}
+\input{misc/abstract}
+\tableofcontents\clearpage
+\phantomsection\addcontentsline{toc}{chapter}{DANH MỤC HÌNH ẢNH}\listoffigures\clearpage
+\phantomsection\addcontentsline{toc}{chapter}{DANH MỤC BẢNG BIỂU}\listoftables\clearpage
+\input{misc/abbrev}\clearpage
+\pagenumbering{arabic}
+\chapter{Tổng quan đề tài}\input{chapters/chapter1}
+\chapter{Công nghệ sử dụng và kiến trúc hệ thống}\input{chapters/chapter2}
+\chapter{Triển khai CI/CD, DevSecOps và Observability}\input{chapters/chapter3}
+\chapter{Kết quả triển khai và kiểm thử}\input{chapters/chapter4}
+\chapter{Đánh giá và kết luận}\input{chapters/chapter5}
+\clearpage\phantomsection\addcontentsline{toc}{chapter}{DANH MỤC TÀI LIỆU THAM KHẢO}
+\printbibliography[title={DANH MỤC TÀI LIỆU THAM KHẢO}]
+\end{document}

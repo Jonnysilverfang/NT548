@@ -1,0 +1,34 @@
+\section{Observability và lưu trữ log}
+\label{sec:observability}
+
+\subsection{Thu thập trace bằng OpenTelemetry và ADOT}
+Khi một request đi qua nhiều microservice, việc xem log riêng ở từng container sẽ khó theo dõi toàn bộ quá trình xử lý. Nhóm sử dụng OpenTelemetry kết hợp ADOT Collector và AWS X-Ray để liên kết các bước này trong cùng một trace. Mỗi span ghi lại một thao tác, thời gian thực hiện và quan hệ với các span khác~\cite{otel,adot,xray}.
+
+Ba backend User, Product và Order trên PROD được gắn container \code{adot-collector} dưới dạng sidecar. Ứng dụng gửi trace qua OTLP gRPC tới \code{http://127.0.0.1:4317}; collector nhận dữ liệu và chuyển tới X-Ray. Hai container dùng chung mạng trong ECS Task nên trao đổi qua địa chỉ loopback. Tên service và môi trường được gắn vào telemetry để phân biệt các backend khi xem trace.
+
+Nhóm tập trung tracing vào các backend xử lý API và truy cập cơ sở dữ liệu. Frontend và các task DEV sử dụng log CloudWatch cho việc theo dõi container. Cách bố trí này giữ cấu hình DEV gọn, đồng thời cung cấp trace cho các thành phần xử lý nghiệp vụ trên PROD.
+
+\subsection{Theo dõi luồng request trên X-Ray}
+Trace Map hiển thị các service và thành phần phụ thuộc dưới dạng sơ đồ. Từ một node, người vận hành có thể mở các trace liên quan để xem đường đi của request, trạng thái phản hồi và thời gian xử lý. Hình~\ref{fig:xraymap} thể hiện quan hệ giữa các backend và dependency của hệ thống.
+
+\evidence{18c-xray-trace-map.png}{Trace Map của các backend và thành phần phụ thuộc trên AWS X-Ray.}{fig:xraymap}
+
+Khi phân tích một request chậm, Trace Timeline giúp xem thứ tự và duration của từng span. Một span truy vấn cơ sở dữ liệu kéo dài là điểm bắt đầu để kiểm tra câu lệnh SQL; thời gian chờ ở lời gọi HTTP hướng việc kiểm tra sang service được gọi. Quan hệ span cha--con giúp phân biệt thời gian xử lý tại service với thời gian chờ downstream~\cite{xray}.
+
+Log ứng dụng bổ sung thông tin chi tiết như route, mã trạng thái và nội dung lỗi. Trường \code{trace_id} được dùng trong truy vấn Logs Insights để tìm các bản ghi liên quan đến request. Nhờ đó, nhóm có thể chuyển từ sơ đồ trace sang log khi cần xem nguyên nhân ở từng bước xử lý.
+
+\subsection{Tập trung log trên CloudWatch và S3}
+Các container gửi log tới CloudWatch Logs bằng driver \code{awslogs}. Log được chia theo môi trường và service, với thời gian lưu 7 ngày cho DEV và 14 ngày cho PROD. Log của collector được tách riêng để thuận tiện theo dõi hoạt động thu thập trace.
+
+Nhóm cấu hình subscription cho bốn log group PROD để chuyển dữ liệu sang Lambda. Lambda giải mã batch, giải nén gzip và chuyển các sự kiện thành JSON Lines. Log JSON được giữ dưới dạng các trường dữ liệu; log văn bản được lưu trong trường \code{message}~\cite{cloudwatch}.
+
+Dữ liệu sau xử lý được nén thành \code{.jsonl.gz} rồi ghi lên S3 theo môi trường, service và thời gian UTC. Cấu trúc thư mục gồm năm, tháng, ngày và giờ, giúp tìm lại log của một service trong khoảng thời gian cụ thể. Hình~\ref{fig:archive} thể hiện các object log đã lưu trong một phân vùng thời gian.
+
+\evidence{19b-s3-log-archive-jsonl-gz.jpg}{Log nén dạng JSON Lines được lưu trên Amazon S3 theo phân vùng thời gian.}{fig:archive}
+
+Bucket lưu trữ bật versioning, mã hóa SSE-S3 và chặn truy cập công khai. Chính sách lifecycle chuyển dữ liệu sang Glacier Instant Retrieval sau 30 ngày và xóa sau 90 ngày để quản lý thời gian lưu trữ.
+
+\subsection{Metrics và cảnh báo vận hành}
+CloudWatch được cấu hình để theo dõi lỗi ứng dụng, latency API, CPU và memory của ECS, trạng thái ALB và tài nguyên RDS. Metric filter trích xuất dữ liệu từ log JSON vào namespace \code{NT548/LogMetrics}. Các alarm gửi thông báo qua SNS khi giá trị vượt ngưỡng.
+
+Một số ngưỡng được sử dụng gồm ba lỗi ERROR/5XX trong một phút, năm lần đăng nhập trả HTTP 401 trong năm phút và latency API trung bình từ 1000 ms qua hai chu kỳ một phút. Alarm 5XX theo target group còn được liên kết với CodeDeploy để hỗ trợ dừng và rollback trong quá trình triển khai. Các nhóm chỉ số này giúp người vận hành nhận biết sự cố và chọn service cần kiểm tra trước.

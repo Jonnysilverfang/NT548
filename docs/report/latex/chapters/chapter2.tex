@@ -1,0 +1,87 @@
+\section{Các công nghệ sử dụng}
+
+\subsection{Microservices, Docker và ECS Fargate}
+
+Nhóm chia ứng dụng thành bốn thành phần: Frontend, User, Product và Order. Frontend cung cấp giao diện; ba backend xử lý các chức năng người dùng, sản phẩm và đơn hàng. Mỗi thành phần có image Docker riêng nên có thể build và triển khai độc lập. Frontend sử dụng cổng 80, User sử dụng cổng 5001, Product sử dụng cổng 5002 và Order sử dụng cổng 5003.
+
+Amazon Elastic Container Registry (ECR) lưu các image sau khi build. Amazon Elastic Container Service (ECS) quản lý việc chạy container thông qua task definition và service. Task definition chứa thông tin image, CPU, bộ nhớ, biến môi trường, secret và log. ECS service duy trì số task mong muốn, gắn task với target group và thay thế task khi cần. Nhóm sử dụng Fargate để chạy container mà không phải quản trị máy chủ EC2 trực tiếp \cite{ecs}.
+
+Application Load Balancer (ALB) tiếp nhận request và chuyển tới service tương ứng. Các đường dẫn \code{/api/users*}, \code{/api/products*} và \code{/api/orders*} được định tuyến tới ba backend; các request giao diện được chuyển tới Frontend. Cách tổ chức này giúp các service sử dụng chung một địa chỉ truy cập.
+
+\subsection{CI/CD và DevSecOps}
+
+Continuous Integration (CI) tự động kiểm tra thay đổi khi lập trình viên cập nhật mã. Continuous Delivery chuẩn bị phiên bản có thể phát hành và giữ bước phê duyệt trước khi triển khai lên môi trường sản xuất. Trong đồ án, GitHub Actions điều phối pipeline, Terraform quản lý hạ tầng và CodeDeploy thực hiện triển khai Blue/Green cho PROD \cite{codedeploy}.
+
+Các bước bảo mật được đặt ngay trong pipeline. Checkov kiểm tra cấu hình Terraform; ECR quét lỗ hổng image sau khi push; smoke test kiểm tra các API chính trên DEV. Trước khi triển khai PROD, người phụ trách xem kết quả và phê duyệt qua GitHub Environment. Nhờ đó, việc kiểm tra cấu hình, image và ứng dụng được thực hiện theo cùng một quy trình \cite{ecr}.
+
+GitHub Actions truy cập AWS bằng OpenID Connect (OIDC). Workflow nhận token từ GitHub và sử dụng AWS Security Token Service để assume IAM role. Trust policy kiểm tra issuer, audience và subject của token. Nhóm tách role cho DEV, ứng dụng PROD và hạ tầng PROD để quản lý quyền theo từng loại công việc \cite{oidc}.
+
+\subsection{Terraform và quản lý trạng thái}
+
+Terraform mô tả tài nguyên bằng cấu hình khai báo. Lệnh \code{plan} lập kế hoạch thay đổi, còn \code{apply} áp dụng kế hoạch lên AWS. State lưu liên kết giữa cấu hình và tài nguyên đã tạo, giúp Terraform xác định tài nguyên cần thêm, sửa hoặc xóa \cite{terraform}.
+
+Nhóm lưu state trên Amazon S3 và tách thành ba phần \code{shared}, \code{dev}, \code{prod}. Bucket state bật mã hóa, versioning và lockfile để quản lý các lượt cập nhật. DEV và PROD đọc output của shared qua \code{terraform_remote_state}, bao gồm VPC, subnet, target group, ECR URL và IAM role ARN. Nhờ đó, các môi trường sử dụng thống nhất những tài nguyên dùng chung.
+
+\section{Thiết kế kiến trúc tổng thể}
+
+\subsection{Phân chia tài nguyên}
+
+Hạ tầng được tổ chức thành ba tầng. Shared chứa VPC, subnet, ALB, RDS, ECR, IAM, DNS/TLS và bucket artifacts. PROD tạo ECS cluster, các service sản xuất, CodeDeploy, SNS, giám sát và lưu trữ log. DEV sử dụng cluster cùng các tài nguyên nền tảng này, đồng thời có task definition, service, target group và rule định tuyến riêng.
+
+\input{img/architecture.tex}
+
+Hình~\ref{fig:architecture} thể hiện hai luồng chính của hệ thống. Luồng triển khai bắt đầu từ GitHub Actions, đi qua các bước kiểm tra rồi cập nhật hạ tầng hoặc ứng dụng trên ECS. Luồng truy cập bắt đầu từ ALB, tới các service và RDS. Log được tập trung trong CloudWatch Logs, còn ADOT tại các backend PROD chuyển trace tới X-Ray.
+
+\subsection{Mạng, DNS và HTTPS}
+
+Nhóm sử dụng VPC \code{10.0.0.0/16} với hai public subnet \code{10.0.1.0/24} và \code{10.0.2.0/24} tại hai Availability Zone. Route table kết nối ra Internet qua Internet Gateway. ECS task được cấp public IP để truy cập ECR và CloudWatch. Security group của task chỉ nhận kết nối vào các cổng ứng dụng từ security group của ALB.
+
+Route~53 tạo bản ghi alias trỏ tên miền tới ALB. ACM cung cấp chứng chỉ TLS cho listener HTTPS cổng 443. Listener cổng 80 có hành động mặc định chuyển hướng sang HTTPS, còn listener HTTP cổng 8080 phục vụ kiểm tra phiên bản Green trong quá trình triển khai CodeDeploy.
+
+\subsection{Định tuyến DEV và PROD}
+
+DEV và PROD sử dụng chung ALB. Các request thông thường được chuyển vào PROD theo đường dẫn API hoặc tới Frontend qua default action. Để chọn DEV, smoke test gửi header Cookie chứa \code{nt548-test=true}. Các rule DEV có priority 10--13, được xét trước các rule PROD có priority 100--102. Hệ thống cũng có rule theo host \code{dev.<domain>} trên HTTPS với priority 20--23.
+
+Trên listener HTTP cổng 80, request khớp rule DEV được forward tới target group DEV trước khi xét hành động chuyển hướng mặc định. Việc chọn môi trường được xử lý tại ALB, còn đăng nhập và quyền truy cập API do ứng dụng đảm nhiệm.
+
+\section{Thiết kế môi trường và dữ liệu}
+
+\subsection{Cấu hình DEV và PROD}
+
+Nhóm lựa chọn cấu hình riêng cho từng môi trường như Bảng~\ref{tab:dev-prod}. DEV ưu tiên giảm thời gian chạy tài nguyên tính toán; PROD sử dụng Fargate On-Demand và bổ sung các thành phần phục vụ phát hành, giám sát. Trong ECS, 256 CPU units tương ứng 0,25 vCPU và 512 CPU units tương ứng 0,5 vCPU.
+
+\begin{table}[htbp]
+\centering
+\caption{Cấu hình môi trường DEV và PROD}
+\label{tab:dev-prod}
+\small
+\begin{tabularx}{\textwidth}{@{}P{2.8cm}XX@{}}
+\toprule
+\textbf{Thành phần} & \textbf{DEV} & \textbf{PROD} \\
+\midrule
+Compute & Fargate Spot & Fargate On-Demand \\
+Tài nguyên task & Cả bốn service: 256 CPU units, 512 MiB & Frontend: 256/512; ba backend: 512/1024 \\
+Triển khai & ECS rolling, circuit breaker và rollback & CodeDeploy Blue/Green, API hook và alarm rollback \\
+Số task & Mặc định 0; tăng lên khi kiểm thử & Duy trì theo cấu hình service \\
+ADOT sidecar & Không sử dụng & User, Product và Order \\
+Database schema & \code{nt548_dev} & \code{nt548} \\
+Log ứng dụng & CloudWatch Logs, lưu 7 ngày & CloudWatch Logs, lưu 14 ngày và archive S3 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Khi chạy kiểm thử DEV, pipeline tăng số task mong muốn của mỗi service lên 1. Sau khi hoàn tất, bước cleanup đưa số task về 0. ECS service, target group và rule ALB vẫn được giữ lại để dùng cho lượt tiếp theo. Cách làm này giảm thời gian chạy compute mà vẫn giữ cấu hình môi trường ổn định.
+
+PROD có bốn service sử dụng \code{deployment_controller=CODE_DEPLOY}. Mỗi service có một cặp target group Blue và Green. CodeDeploy tạo task set mới, chuyển test traffic tới Green và gọi API hook trước khi chuyển traffic phục vụ người dùng. Nhóm chọn \code{CodeDeployDefault.ECSAllAtOnce} để chuyển toàn bộ traffic tại bước phát hành. Sau khi thành công, task set Blue được giữ thêm hai phút trước khi kết thúc. Deployment failure hoặc alarm 5XX có thể kích hoạt rollback \cite{codedeploy}.
+
+\subsection{Cơ sở dữ liệu và secret}
+
+Hai môi trường dùng chung RDS MySQL với schema \code{nt548_dev} cho DEV và \code{nt548} cho PROD. RDS sử dụng instance \code{db.t4g.micro} và storage gp3 được mã hóa. DB subnet group gồm các public subnet của shared; instance đặt \code{publicly_accessible=false}. Security group của RDS chỉ nhận kết nối MySQL cổng 3306 từ security group của ECS task.
+
+Application secret và mật khẩu RDS được lưu trong Secrets Manager. Task definition tham chiếu ARN và inject secret vào container qua \code{secrets.valueFrom}. Terraform đọc metadata của app secret, còn giá trị được ECS lấy khi khởi chạy task. Cấu hình kết nối và thông tin bí mật nhờ đó được quản lý tập trung.
+
+\subsection{Kho image và quản lý phiên bản}
+
+ECR gồm bốn repository DEV, bốn repository ứng dụng PROD và một repository observability. Các repository sử dụng immutable tag và bật \code{scan_on_push=true}. Immutable tag giữ nguyên image gắn với một nhãn phát hành, còn quét khi push cung cấp kết quả để pipeline quyết định có tiếp tục triển khai hay không \cite{ecr}.
+
+Terraform cho phép đặt tag chung hoặc ghi đè tag theo từng service. ECS service và ALB listener/rule sử dụng \code{ignore_changes} cho những thuộc tính do pipeline hoặc CodeDeploy cập nhật. Terraform quản lý nền tảng, trong khi pipeline quản lý phiên bản ứng dụng và việc chuyển traffic khi phát hành.

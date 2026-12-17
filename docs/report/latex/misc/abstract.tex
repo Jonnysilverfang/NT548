@@ -1,0 +1,10 @@
+\chapter*{Tóm tắt}\addcontentsline{toc}{chapter}{TÓM TẮT}
+Đồ án xây dựng hệ thống CI/CD kết hợp DevSecOps cho ứng dụng microservices trên AWS. Ứng dụng gồm bốn thành phần Frontend, User, Product và Order, được đóng gói bằng Docker và triển khai trên Amazon ECS Fargate. Image được lưu trữ trong Amazon ECR, còn Application Load Balancer tiếp nhận và phân phối request tới từng service. Nhóm sử dụng Terraform để quản lý hạ tầng, chia cấu hình thành ba tầng shared, DEV và PROD.
+
+GitHub Actions điều phối quá trình kiểm tra, build và triển khai. Pipeline hạ tầng kiểm tra cấu hình Terraform bằng Checkov, tạo plan và chờ phê duyệt trước khi apply. Pipeline ứng dụng quét image trên ECR và chỉ cho phép triển khai khi số lỗ hổng HIGH và CRITICAL bằng 0. Môi trường DEV sử dụng Fargate Spot, khởi chạy task để smoke test và thực hiện bước scale-down ở cuối pipeline. Môi trường PROD sử dụng CodeDeploy Blue/Green, kết hợp Lambda kiểm tra API trên phiên bản Green trước khi chuyển traffic.
+
+Bên cạnh CI/CD, hệ thống sử dụng OpenTelemetry và ADOT sidecar ở ba backend PROD để gửi trace tới AWS X-Ray. Log được tập trung trong CloudWatch Logs và chuyển sang S3 qua Lambda dưới dạng JSON Lines nén. Các thành phần này hỗ trợ theo dõi request, xem lỗi ứng dụng và tìm vị trí xử lý chậm giữa các service.
+
+Báo cáo trình bày kiến trúc, cách tổ chức pipeline, các bước triển khai và kết quả vận hành của hệ thống. Qua đồ án, nhóm vận dụng kiến thức về container, Infrastructure as Code, bảo mật trong CI/CD và giám sát ứng dụng trên nền tảng đám mây.
+
+\textbf{Từ khóa:} CI/CD, DevSecOps, Terraform, ECS Fargate, GitHub Actions, CodeDeploy, OpenTelemetry, AWS X-Ray.

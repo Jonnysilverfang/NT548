@@ -29,6 +29,14 @@ Nền tảng microservices chạy trên **Amazon ECS Fargate**, quản lý hoàn
 
 ---
 
+## Báo cáo môn học
+
+- [Báo cáo PDF](docs/report/Bao-cao-NT548-DevSecOps-AWS.pdf)
+- [Bộ nguồn Overleaf](docs/report/NT548-LaTeX-Overleaf.zip)
+- [Thông tin nhóm và hướng dẫn chỉnh sửa LaTeX](docs/report/README.md)
+
+---
+
 ## 1. So sánh Môi trường (`DEV` vs `PROD` trên cùng Shared ALB)
 
 Cả **DEV** và **PROD** chạy song song trên cùng **Shared ALB (`nt548-shared-alb`)** với 3 listeners (`:443` HTTPS via ACM + Route 53, `:80` HTTP redirect → `:443`, `:8080` Test Listener cho CodeDeploy):

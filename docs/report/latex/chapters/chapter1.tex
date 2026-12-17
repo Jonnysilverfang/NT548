@@ -1,0 +1,26 @@
+\section{Lý do chọn đề tài}
+Khi ứng dụng được chia thành nhiều microservice, mỗi service có image, cấu hình và quy trình cập nhật riêng. Việc build và triển khai thủ công dễ gây nhầm phiên bản, bỏ sót bước kiểm tra hoặc tạo ra khác biệt giữa môi trường kiểm thử và môi trường phục vụ người dùng. Cùng với đó, lỗi ở một service có thể ảnh hưởng tới các service khác, khiến việc theo dõi request và tìm nguyên nhân trở nên khó khăn hơn.
+
+Từ những vấn đề trên, nhóm chọn đề tài xây dựng hệ thống CI/CD DevSecOps cho microservices trên AWS. Hệ thống tự động hóa các công việc lặp lại như kiểm tra cấu hình, build image, quét lỗ hổng và cập nhật ứng dụng. Bước phê duyệt được đặt trước khi triển khai PROD để nhóm xem lại phiên bản chuẩn bị phát hành. Sau triển khai, log và trace giúp theo dõi hoạt động của ứng dụng và hỗ trợ xử lý sự cố.
+
+Đề tài cũng tạo điều kiện để nhóm kết hợp các nội dung của môn học trong một hệ thống cụ thể: quản lý mã nguồn, đóng gói container, quản lý hạ tầng bằng Terraform, triển khai trên ECS Fargate và tổ chức pipeline bằng GitHub Actions.
+
+\section{Mục tiêu của đồ án}
+Mục tiêu của nhóm là xây dựng quy trình đưa thay đổi từ mã nguồn tới ứng dụng chạy trên AWS, trong đó các bước kiểm tra, phê duyệt và triển khai được tổ chức rõ ràng. Các công việc chính gồm:
+\begin{itemize}
+\item Quản lý hạ tầng bằng Terraform, tổ chức tài nguyên thành các tầng shared, DEV và PROD.
+\item Đóng gói Frontend, User, Product và Order thành các Docker image riêng, lưu trữ trên ECR và vận hành trên ECS Fargate.
+\item Tích hợp Checkov, ECR image scan và xác thực OIDC vào pipeline; sử dụng phê duyệt thủ công trước khi cập nhật PROD.
+\item Triển khai DEV bằng ECS rolling, chạy smoke test và giảm số task sau kiểm thử; triển khai PROD bằng CodeDeploy Blue/Green.
+\item Thu thập trace bằng OpenTelemetry và ADOT, tập trung log trong CloudWatch Logs và lưu trữ log nén trên S3.
+\end{itemize}
+
+\section{Nội dung thực hiện}
+Ứng dụng của đồ án là hệ thống quản lý cửa hàng gồm bốn thành phần. Frontend cung cấp giao diện; User xử lý đăng nhập và thông tin người dùng; Product quản lý sản phẩm; Order xử lý thông tin đơn hàng. Ba backend truy cập cơ sở dữ liệu MySQL trên RDS và được ALB định tuyến theo đường dẫn API.
+
+Nhóm xây dựng hai môi trường ứng dụng DEV và PROD trên hạ tầng AWS dùng chung. DEV phục vụ kiểm thử với cấu hình task nhỏ và Fargate Spot. PROD sử dụng Fargate và cơ chế Blue/Green để kiểm tra phiên bản mới trước khi chuyển traffic. Image, cấu hình triển khai và database schema được phân biệt theo môi trường.
+
+Các pipeline được tổ chức theo hai loại thay đổi: thay đổi hạ tầng và thay đổi ứng dụng. Pipeline hạ tầng tập trung vào Terraform; pipeline ứng dụng thực hiện kiểm thử, build, quét image và cập nhật service. Phần giám sát sử dụng CloudWatch và X-Ray để theo dõi hoạt động sau triển khai.
+
+\section{Bố cục báo cáo}
+Báo cáo gồm năm chương. Chương 1 giới thiệu đề tài và mục tiêu. Chương 2 trình bày các công nghệ sử dụng và kiến trúc hệ thống. Chương 3 mô tả quá trình triển khai hạ tầng, pipeline và observability. Chương 4 trình bày kết quả triển khai và kiểm thử. Chương 5 tổng kết kết quả, kinh nghiệm thực hiện và hướng phát triển.

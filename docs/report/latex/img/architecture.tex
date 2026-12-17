@@ -1,0 +1,20 @@
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\small,node distance=7mm and 7mm,
+box/.style={draw=blue!55!black,rounded corners=2pt,fill=blue!4,align=center,text width=5.7cm,minimum height=12mm,inner sep=5pt},
+arr/.style={-{Stealth[length=2mm]},thick,draw=blue!65!black}]
+\node[box] (repos) {GitHub repositories\\Hạ tầng / Ứng dụng};
+\node[box,right=of repos] (ci) {GitHub Actions + OIDC\\Checkov / ECR scan / phê duyệt};
+\node[box,below=of repos] (alb) {Route 53 + ACM + Shared ALB\\443: người dùng; 8080: kiểm tra Green};
+\node[box,below=of ci] (deploy) {Terraform / CodeDeploy\\State S3; triển khai Blue/Green PROD};
+\node[box,below=of alb] (dev) {DEV: Fargate Spot\\4 service; task 0--1--0; cookie/host};
+\node[box,below=of deploy] (prod) {PROD: Fargate\\Frontend + 3 backend; ADOT ở backend};
+\node[box,below=of dev] (db) {RDS MySQL dùng chung\\Schema nt548\_dev / nt548};
+\node[box,below=of prod] (obs) {X-Ray / CloudWatch / SNS\\CloudWatch Logs → Lambda → S3};
+\draw[arr] (repos)--(ci);\draw[arr] (ci)--(deploy);
+\draw[arr] (alb)--(dev);\draw[arr] (deploy)--(prod);
+\draw[arr] (alb.south east)--(prod.north west);
+\draw[arr] (dev)--(db);\draw[arr] (prod.south west)--(db.north east);
+\draw[arr] (prod)--(obs);
+\end{tikzpicture}
+\caption{Kiến trúc tổng thể của hệ thống CI/CD DevSecOps trên AWS.}\label{fig:architecture}
+\end{figure}
