@@ -28,9 +28,21 @@ Nhóm lưu state trên Amazon S3 và tách thành ba phần \code{shared}, \code
 
 Hạ tầng được tổ chức thành ba tầng. Shared chứa VPC, subnet, ALB, RDS, ECR, IAM, DNS/TLS và bucket artifacts. PROD tạo ECS cluster, các service sản xuất, CodeDeploy, SNS, giám sát và lưu trữ log. DEV sử dụng cluster cùng các tài nguyên nền tảng này, đồng thời có task definition, service, target group và rule định tuyến riêng.
 
-\input{img/architecture.tex}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{img/architecture-aws-topology.jpg}
+\caption{Kiến trúc hạ tầng AWS ECS Fargate Microservices và DevSecOps của hệ thống NT548 (\texttt{ap-southeast-2}).}
+\label{fig:architecture}
+\end{figure}
 
-Hình~\ref{fig:architecture} thể hiện hai luồng chính của hệ thống. Luồng triển khai bắt đầu từ GitHub Actions, đi qua các bước kiểm tra rồi cập nhật hạ tầng hoặc ứng dụng trên ECS. Luồng truy cập bắt đầu từ ALB, tới các service và RDS. Log được tập trung trong CloudWatch Logs, còn ADOT tại các backend PROD chuyển trace tới X-Ray.
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{img/architecture-cicd-flow.jpg}
+\caption{Sơ đồ luồng CI/CD (GitHub Actions OIDC), định tuyến Shared ALB và chuỗi Observability End-to-End.}
+\label{fig:cicd-flow}
+\end{figure}
+
+Hình~\ref{fig:architecture} và Hình~\ref{fig:cicd-flow} thể hiện hai góc nhìn chính của hệ thống: kiến trúc triển khai hạ tầng AWS (VPC, hai Availability Zone, Shared ALB, ECS Fargate PROD/DEV, RDS MySQL, Secrets Manager và khối Observability) và luồng CI/CD End-to-End. Luồng triển khai bắt đầu từ GitHub Actions (OIDC), đi qua các bước kiểm tra (Checkov SAST, ECR Scan, phê duyệt thủ công qua SNS) rồi cập nhật hạ tầng hoặc ứng dụng trên ECS (CodeDeploy Blue/Green kèm Lambda API Validator cổng 8080). Luồng truy cập bắt đầu từ Route~53/ACM qua ALB tới các service và RDS. Log được tập trung trong CloudWatch Logs và lưu trữ dài hạn sang S3 qua Lambda \code{nt548-log-archiver}, còn ADOT tại các backend PROD chuyển trace tới X-Ray.
 
 \subsection{Mạng, DNS và HTTPS}
 
