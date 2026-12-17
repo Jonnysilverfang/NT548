@@ -207,7 +207,7 @@ Cả **DEV** và **PROD** chạy song song trên cùng **Shared ALB (`nt548-shar
   <tr>
     <td width="50%" align="center">
       <strong>CloudWatch Dashboard (<code>nt548-observability-dashboard</code>)</strong><br />
-      <img src="./docs/evidence/17-cloudwatch-dashboard.jpg" alt="CloudWatch Dashboard" width="100%" />
+      <img src="./docs/evidence/17-cloudwatch-dashboard.png" alt="CloudWatch Dashboard" width="100%" />
     </td>
     <td width="50%" align="center">
       <strong>CloudWatch Alarms (29 Alarms <code>OK</code>, SNS Actions enabled)</strong><br />
@@ -221,7 +221,7 @@ Cả **DEV** và **PROD** chạy song song trên cùng **Shared ALB (`nt548-shar
     </td>
     <td width="50%" align="center">
       <strong>CloudWatch / X-Ray Traces List (<code>200 OK</code>, <code>0.001s–0.002s</code>)</strong><br />
-      <img src="./docs/evidence/18b-xray-traces-list.jpg" alt="X-Ray Traces List" width="100%" />
+      <img src="./docs/evidence/18b-xray-traces-list.png" alt="X-Ray Traces List" width="100%" />
     </td>
   </tr>
   <tr>

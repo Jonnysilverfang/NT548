@@ -51,7 +51,7 @@ CodeDeploy quản lý bốn deployment group tương ứng với bốn service. 
 \subsection{Trace trên AWS X-Ray}
 X-Ray nhận trace từ các backend PROD. Danh sách trace hiển thị request, mã phản hồi và thời gian xử lý; nhóm có thể chọn từng request để xem các span và dependency liên quan. Hình~\ref{fig:trace-list} thể hiện các trace có phản hồi HTTP 200 cùng duration của từng request.
 
-\evidence{18b-xray-traces-list.jpg}{Danh sách request và thời gian xử lý được hiển thị trên X-Ray.}{fig:trace-list}
+\evidence{18b-xray-traces-list.png}{Danh sách request và thời gian xử lý được hiển thị trên X-Ray.}{fig:trace-list}
 
 Khi tìm nguyên nhân một API phản hồi chậm, nhóm có thể bắt đầu từ trace của request đó, xem thời gian ở service và các lời gọi xuống cơ sở dữ liệu. Service Map cung cấp góc nhìn tổng thể về quan hệ giữa các thành phần, còn span của từng request giúp thu hẹp vị trí cần kiểm tra.
 
