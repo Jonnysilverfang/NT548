@@ -54,6 +54,13 @@ Cả **DEV** và **PROD** chạy song song trên cùng **Shared ALB (`nt548-shar
 
 ## 2. Kiến trúc Tổng thể & CI/CD (GitHub Actions + AWS OIDC)
 
+![NT548 AWS Architecture Diagram](./docs/diagram/nt548-architecture.png)
+
+> File nguồn có thể chỉnh sửa trực tiếp trên draw.io: [`docs/diagram/nt548-architecture.drawio`](./docs/diagram/nt548-architecture.drawio)
+
+<details>
+<summary><strong>Xem sơ đồ luồng CI/CD chi tiết (ASCII)</strong></summary>
+
 ```text
                                      Developer
                                          │
@@ -92,6 +99,8 @@ Cả **DEV** và **PROD** chạy song song trên cùng **Shared ALB (`nt548-shar
                             ├──► CloudWatch Logs ──► Lambda nt548-log-archiver ──► S3 Archive
                             └──► X-Ray & CloudWatch Dashboard / Alarms ──► SNS nt548-system-alerts
 ```
+
+</details>
 
 ---
 
@@ -335,6 +344,7 @@ Cả **DEV** và **PROD** chạy song song trên cùng **Shared ALB (`nt548-shar
 ├── .github/workflows/
 │   └── infra-pipeline.yml          # GitHub Actions CI/CD cho Terraform (Plan -> SNS/Approve -> Apply)
 ├── docs/
+│   ├── diagram/                    # Sơ đồ kiến trúc AWS (.drawio, .png 2x, build.mjs)
 │   ├── evidence/                   # 39 ảnh minh chứng AWS Console, CI/CD, Live HTTPS & Observability
 │   └── van-dap/                    # Tài liệu báo cáo và ôn tập vấn đáp (NT548)
 ├── lambda/
