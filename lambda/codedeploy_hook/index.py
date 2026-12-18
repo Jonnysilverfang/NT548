@@ -66,7 +66,10 @@ def _validate_service(service: str) -> None:
         status, raw = _http_request("GET", f"{TEST_BASE_URL}/health")
         if status != 200:
             raise RuntimeError(f"Frontend /health returned HTTP {status}: {raw}")
-        logger.info("Frontend /health OK: %s", raw)
+        root_status, _ = _http_request("GET", f"{TEST_BASE_URL}/")
+        if root_status != 200:
+            raise RuntimeError(f"Frontend / returned HTTP {root_status}")
+        logger.info("Frontend /health and / OK (HTTP 200)")
         return
 
     token = _login_and_get_token()
@@ -94,14 +97,25 @@ def lambda_handler(event, context):
 
     try:
         service = _detect_service(deployment_id)
-        logger.info("Validating Green deployment for service=%s on %s", service, TEST_BASE_URL)
+        logger.info(
+            "Waiting 8s for ALB :8080 test listener propagation before validating service=%s on %s",
+            service,
+            TEST_BASE_URL,
+        )
+        time.sleep(8)
         last_err = None
+        consecutive_ok = 0
         for attempt in range(1, 7):
             try:
                 _validate_service(service)
-                status = "Succeeded"
-                break
+                consecutive_ok += 1
+                logger.info("Validation pass %d/2 on attempt %d/6 for %s", consecutive_ok, attempt, service)
+                if consecutive_ok >= 2:
+                    status = "Succeeded"
+                    break
+                time.sleep(3)
             except (urllib.error.URLError, urllib.error.HTTPError, RuntimeError, ValueError) as exc:
+                consecutive_ok = 0
                 last_err = exc
                 logger.warning("Attempt %d/6 failed for %s: %s", attempt, service, exc)
                 if attempt < 6:
