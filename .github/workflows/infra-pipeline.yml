@@ -142,9 +142,9 @@ jobs:
     with:
       environment: dev
       github_environment: prod-infra
-      aws_region: ${{ env.AWS_REGION }}
+      aws_region: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
       aws_role_arn: ${{ vars.AWS_PROD_INFRA_ROLE_ARN }}
-      terraform_version: ${{ env.TERRAFORM_VERSION }}
+      terraform_version: '1.16.3'
       run_apply: ${{ github.event_name != 'pull_request' }}
       notify_sns: true
       sns_topic_arn: ${{ vars.SNS_INFRA_APPROVAL_TOPIC_ARN }}
@@ -162,9 +162,9 @@ jobs:
     with:
       environment: prod
       github_environment: prod-infra
-      aws_region: ${{ env.AWS_REGION }}
+      aws_region: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
       aws_role_arn: ${{ vars.AWS_PROD_INFRA_ROLE_ARN }}
-      terraform_version: ${{ env.TERRAFORM_VERSION }}
+      terraform_version: '1.16.3'
       run_apply: ${{ github.event_name != 'pull_request' }}
       notify_sns: true
       sns_topic_arn: ${{ vars.SNS_INFRA_APPROVAL_TOPIC_ARN }}
