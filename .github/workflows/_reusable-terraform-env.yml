@@ -1,0 +1,203 @@
+name: Reusable Terraform Environment Pipeline
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Terraform target environment (dev or prod)
+        required: true
+        type: string
+      github_environment:
+        description: GitHub Environment name for manual approval gates
+        required: false
+        default: 'prod-infra'
+        type: string
+      aws_region:
+        description: AWS region
+        required: true
+        type: string
+      aws_role_arn:
+        description: AWS IAM Role ARN to assume via OIDC
+        required: true
+        type: string
+      terraform_version:
+        description: Terraform CLI version
+        required: false
+        default: '1.16.3'
+        type: string
+      run_apply:
+        description: Execute terraform apply after approval
+        required: false
+        default: true
+        type: boolean
+      notify_sns:
+        description: Send SNS approval notification after plan
+        required: false
+        default: true
+        type: boolean
+      sns_topic_arn:
+        description: Optional override ARN for SNS infra approval topic
+        required: false
+        default: ''
+        type: string
+      approval_email:
+        description: Optional TF_VAR_approval_email
+        required: false
+        default: ''
+        type: string
+      github_repository_override:
+        description: Optional TF_VAR_github_repository
+        required: false
+        default: ''
+        type: string
+      github_app_repository:
+        description: Optional TF_VAR_github_app_repository
+        required: false
+        default: ''
+        type: string
+      service_desired_count:
+        description: Optional TF_VAR_service_desired_count
+        required: false
+        default: ''
+        type: string
+      app_image_tag:
+        description: Optional TF_VAR_app_image_tag
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  plan:
+    name: Terraform Plan (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ inputs.aws_role_arn }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+          terraform_wrapper: false
+
+      - name: Validate and plan Terraform environment
+        env:
+          AWS_REGION: ${{ inputs.aws_region }}
+          ENV_NAME: ${{ inputs.environment }}
+          OPT_APPROVAL_EMAIL: ${{ inputs.approval_email }}
+          OPT_GITHUB_REPOSITORY: ${{ inputs.github_repository_override }}
+          OPT_GITHUB_APP_REPOSITORY: ${{ inputs.github_app_repository }}
+          OPT_SERVICE_DESIRED_COUNT: ${{ inputs.service_desired_count }}
+          OPT_APP_IMAGE_TAG: ${{ inputs.app_image_tag }}
+        run: |
+          chmod +x scripts/*.sh
+          export TF_VAR_aws_region="$AWS_REGION"
+          [ -n "${OPT_APPROVAL_EMAIL:-}" ] && export TF_VAR_approval_email="$OPT_APPROVAL_EMAIL"
+          [ -n "${OPT_GITHUB_REPOSITORY:-}" ] && export TF_VAR_github_repository="$OPT_GITHUB_REPOSITORY"
+          [ -n "${OPT_GITHUB_APP_REPOSITORY:-}" ] && export TF_VAR_github_app_repository="$OPT_GITHUB_APP_REPOSITORY"
+          [ -n "${OPT_SERVICE_DESIRED_COUNT:-}" ] && export TF_VAR_service_desired_count="$OPT_SERVICE_DESIRED_COUNT"
+          [ -n "${OPT_APP_IMAGE_TAG:-}" ] && export TF_VAR_app_image_tag="$OPT_APP_IMAGE_TAG"
+
+          bash scripts/terraform-pipeline.sh validate "$ENV_NAME"
+          bash scripts/terraform-pipeline.sh plan "$ENV_NAME"
+
+          ENV_UPPER=$(echo "$ENV_NAME" | tr '[:lower:]' '[:upper:]')
+          {
+            echo "### ${ENV_UPPER} Terraform Plan"
+            echo '```hcl'
+            cat "terraform/environments/${ENV_NAME}/tfplan.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Terraform plan artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}
+          retention-days: 7
+          path: |
+            terraform/environments/${{ inputs.environment }}/tfplan
+            terraform/environments/${{ inputs.environment }}/tfplan.txt
+
+      - name: Send SNS Infrastructure Approval Notification
+        if: inputs.run_apply && inputs.notify_sns
+        env:
+          AWS_REGION: ${{ inputs.aws_region }}
+          ENV_NAME: ${{ inputs.environment }}
+          TOPIC_ARN_OVERRIDE: ${{ inputs.sns_topic_arn }}
+          COMMIT_SHA: ${{ github.sha }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO_NAME: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          TOPIC_ARN="${TOPIC_ARN_OVERRIDE:-}"
+          if [ -z "$TOPIC_ARN" ]; then
+            TOPIC_ARN=$(aws sns list-topics --region "$AWS_REGION" \
+              --query "Topics[?ends_with(TopicArn, ':nt548-prod-infra-approval')].TopicArn | [0]" \
+              --output text || true)
+          fi
+          if [ -z "$TOPIC_ARN" ] || [ "$TOPIC_ARN" = "None" ]; then
+            echo "SNS topic nt548-prod-infra-approval not found; skipping email notification."
+            exit 0
+          fi
+
+          RUN_URL="${SERVER_URL}/${REPO_NAME}/actions/runs/${RUN_ID}"
+          ENV_UPPER=$(echo "$ENV_NAME" | tr '[:lower:]' '[:upper:]')
+          MESSAGE=$(cat <<EOF
+          [NT548] Infrastructure Approval Required (${ENV_UPPER})
+          Commit      : ${COMMIT_SHA}
+          Region      : ${AWS_REGION}
+          Environment : ${ENV_UPPER}
+          Review & Approve: ${RUN_URL}
+          EOF
+          )
+          aws sns publish \
+            --topic-arn "$TOPIC_ARN" \
+            --region "$AWS_REGION" \
+            --subject "[NT548] Approval Required: ${ENV_UPPER} Infrastructure Apply (${COMMIT_SHA})" \
+            --message "$MESSAGE"
+
+  apply:
+    name: Terraform Apply (${{ inputs.environment }})
+    needs: plan
+    if: inputs.run_apply
+    environment: ${{ inputs.github_environment }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ inputs.aws_role_arn }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+          terraform_wrapper: false
+
+      - name: Download Terraform plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}
+          path: terraform/environments/${{ inputs.environment }}
+
+      - name: Apply approved Terraform plan
+        env:
+          AWS_REGION: ${{ inputs.aws_region }}
+          ENV_NAME: ${{ inputs.environment }}
+        run: |
+          chmod +x scripts/*.sh
+          bash scripts/terraform-pipeline.sh apply "$ENV_NAME"

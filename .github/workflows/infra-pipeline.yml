@@ -1,215 +1,175 @@
-name: Infrastructure Pipeline (DEV & PROD)
+name: Infrastructure Pipeline (Main Orchestrator)
 
 on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
+    inputs:
+      target_env:
+        description: Target infrastructure environment(s) to plan and apply
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - dev
+          - prod
 
 concurrency:
-  group: infra-pipeline
+  group: infra-pipeline-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
-  id-token: write
   contents: read
+  id-token: write
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
   TERRAFORM_VERSION: '1.16.3'
 
 jobs:
-  infra-plan:
-    name: Terraform Plan & Checkov Scan
+  detect-and-validate:
+    name: Detect Changes, Format & Checkov SAST
     runs-on: ubuntu-latest
     outputs:
-      infra_changed: ${{ steps.detect.outputs.infra_changed }}
-      prod_changed: ${{ steps.detect.outputs.prod_changed }}
-      dev_changed: ${{ steps.detect.outputs.dev_changed }}
+      infra_changed: ${{ steps.resolve.outputs.infra_changed }}
+      prod_changed: ${{ steps.resolve.outputs.prod_changed }}
+      dev_changed: ${{ steps.resolve.outputs.dev_changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Detect changed infrastructure paths (Marketplace paths-filter)
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v3
         with:
-          role-to-assume: ${{ vars.AWS_PROD_INFRA_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          filters: |
+            prod:
+              - 'terraform/environments/prod/**'
+            dev:
+              - 'terraform/environments/dev/**'
+            shared:
+              - 'terraform/modules/**'
+              - 'terraform/environments/shared/**'
+              - '.checkov.yml'
+              - '.github/workflows/**'
+              - 'scripts/**'
 
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-          terraform_wrapper: false
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install Checkov
+      - name: Resolve target environments
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_ENV: ${{ inputs.target_env }}
+          FILTER_PROD: ${{ steps.filter.outputs.prod }}
+          FILTER_DEV: ${{ steps.filter.outputs.dev }}
+          FILTER_SHARED: ${{ steps.filter.outputs.shared }}
         run: |
-          pip install --upgrade pip
-          pip install checkov
-
-      - name: Detect infrastructure changes
-        id: detect
-        run: |
-          chmod +x scripts/*.sh
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            cat <<'EOF' > infra_changes.env
-          export INFRA_CHANGED=true
-          export PROD_CHANGED=true
-          export DEV_CHANGED=true
-          export MODULES_CHANGED=false
-          export LAMBDA_CHANGED=false
-          export DOCS_ONLY=false
-          EOF
-            cat <<EOF > infra_changes.json
-          {"targetCommit":"${{ github.sha }}","baseCommit":"","infraChanged":true,"prodChanged":true,"devChanged":true,"modulesChanged":false,"lambdaChanged":false,"docsOnly":false}
-          EOF
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            case "$TARGET_ENV" in
+              dev)
+                DEV_CHANGED=true
+                PROD_CHANGED=false
+                ;;
+              prod)
+                DEV_CHANGED=false
+                PROD_CHANGED=true
+                ;;
+              *)
+                DEV_CHANGED=true
+                PROD_CHANGED=true
+                ;;
+            esac
           else
-            BASE_SHA="${{ github.event.before }}"
-            if [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
-              BASE_SHA=""
-            fi
-            bash scripts/detect-infra-changes.sh "${{ github.sha }}" "$BASE_SHA"
-          fi
-          source ./infra_changes.env
-          echo "infra_changed=$INFRA_CHANGED" >> "$GITHUB_OUTPUT"
-          echo "prod_changed=$PROD_CHANGED" >> "$GITHUB_OUTPUT"
-          echo "dev_changed=$DEV_CHANGED" >> "$GITHUB_OUTPUT"
-
-      - name: Run Terraform fmt & Checkov SAST
-        if: steps.detect.outputs.infra_changed == 'true'
-        run: |
-          bash scripts/terraform-pipeline.sh fmt
-          bash scripts/terraform-pipeline.sh checkov
-
-      - name: Plan PROD and DEV environments
-        if: steps.detect.outputs.infra_changed == 'true'
-        env:
-          OPT_APPROVAL_EMAIL: ${{ vars.APPROVAL_EMAIL }}
-          OPT_GITHUB_REPOSITORY: ${{ vars.GITHUB_REPOSITORY_OVERRIDE }}
-          OPT_GITHUB_APP_REPOSITORY: ${{ vars.GITHUB_APP_REPOSITORY }}
-          OPT_SERVICE_DESIRED_COUNT: ${{ vars.PROD_SERVICE_DESIRED_COUNT }}
-          OPT_DEV_SERVICE_DESIRED_COUNT: ${{ vars.DEV_SERVICE_DESIRED_COUNT }}
-          OPT_APP_IMAGE_TAG: ${{ vars.APP_IMAGE_TAG }}
-        run: |
-          export TF_VAR_aws_region="$AWS_REGION"
-          [ -n "${OPT_APPROVAL_EMAIL:-}" ] && export TF_VAR_approval_email="$OPT_APPROVAL_EMAIL"
-          [ -n "${OPT_GITHUB_REPOSITORY:-}" ] && export TF_VAR_github_repository="$OPT_GITHUB_REPOSITORY"
-          [ -n "${OPT_GITHUB_APP_REPOSITORY:-}" ] && export TF_VAR_github_app_repository="$OPT_GITHUB_APP_REPOSITORY"
-          [ -n "${OPT_APP_IMAGE_TAG:-}" ] && export TF_VAR_app_image_tag="$OPT_APP_IMAGE_TAG"
-
-          if [ "${{ steps.detect.outputs.prod_changed }}" = "true" ]; then
-            if [ -n "${OPT_SERVICE_DESIRED_COUNT:-}" ]; then
-              export TF_VAR_service_desired_count="$OPT_SERVICE_DESIRED_COUNT"
-            fi
-            bash scripts/terraform-pipeline.sh validate prod
-            bash scripts/terraform-pipeline.sh plan prod
-            {
-              echo "### PROD Terraform Plan"
-              echo '```hcl'
-              cat terraform/environments/prod/tfplan.txt
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-          if [ "${{ steps.detect.outputs.dev_changed }}" = "true" ]; then
-            if [ -n "${OPT_DEV_SERVICE_DESIRED_COUNT:-}" ]; then
-              export TF_VAR_service_desired_count="$OPT_DEV_SERVICE_DESIRED_COUNT"
+            DEV_CHANGED=false
+            PROD_CHANGED=false
+            if [ "${FILTER_SHARED:-false}" = "true" ]; then
+              DEV_CHANGED=true
+              PROD_CHANGED=true
             else
-              unset TF_VAR_service_desired_count || true
+              [ "${FILTER_DEV:-false}" = "true" ] && DEV_CHANGED=true
+              [ "${FILTER_PROD:-false}" = "true" ] && PROD_CHANGED=true
             fi
-            bash scripts/terraform-pipeline.sh validate dev
-            bash scripts/terraform-pipeline.sh plan dev
-            {
-              echo "### DEV Terraform Plan"
-              echo '```hcl'
-              cat terraform/environments/dev/tfplan.txt
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload Terraform plan artifacts
-        if: steps.detect.outputs.infra_changed == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: infra-plan
-          retention-days: 7
-          path: |
-            terraform/environments/*/tfplan
-            terraform/environments/*/tfplan.txt
-            infra_changes.json
-            infra_changes.env
-
-      - name: Send SNS Infrastructure Approval Notification
-        if: steps.detect.outputs.infra_changed == 'true'
-        env:
-          TOPIC_ARN_OVERRIDE: ${{ vars.SNS_INFRA_APPROVAL_TOPIC_ARN }}
-        run: |
-          TOPIC_ARN="${TOPIC_ARN_OVERRIDE:-}"
-          if [ -z "$TOPIC_ARN" ]; then
-            TOPIC_ARN=$(aws sns list-topics --region "$AWS_REGION" \
-              --query "Topics[?ends_with(TopicArn, ':nt548-prod-infra-approval')].TopicArn | [0]" \
-              --output text || true)
+          INFRA_CHANGED=false
+          if [ "$DEV_CHANGED" = "true" ] || [ "$PROD_CHANGED" = "true" ]; then
+            INFRA_CHANGED=true
           fi
-          if [ -z "$TOPIC_ARN" ] || [ "$TOPIC_ARN" = "None" ]; then
-            echo "SNS topic nt548-prod-infra-approval not found; skipping email notification."
-            exit 0
-          fi
-          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          MESSAGE=$(cat <<EOF
-          [NT548] Infrastructure Approval Required
-          Commit       : ${{ github.sha }}
-          Region       : $AWS_REGION
-          PROD Changed : ${{ steps.detect.outputs.prod_changed }}
-          DEV Changed  : ${{ steps.detect.outputs.dev_changed }}
-          Review & Approve: $RUN_URL
-          EOF
-          )
-          aws sns publish \
-            --topic-arn "$TOPIC_ARN" \
-            --region "$AWS_REGION" \
-            --subject "[NT548] Approval Required: Infrastructure Apply (${{ github.sha }})" \
-            --message "$MESSAGE"
 
-  infra-apply:
-    name: Terraform Apply (Manual Approval)
-    needs: infra-plan
-    if: needs.infra-plan.outputs.infra_changed == 'true'
-    environment: prod-infra
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+          echo "infra_changed=$INFRA_CHANGED" >> "$GITHUB_OUTPUT"
+          echo "dev_changed=$DEV_CHANGED" >> "$GITHUB_OUTPUT"
+          echo "prod_changed=$PROD_CHANGED" >> "$GITHUB_OUTPUT"
 
-      - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_PROD_INFRA_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          {
+            echo "### Infrastructure Change Detection"
+            echo "- **infra_changed**: \`$INFRA_CHANGED\`"
+            echo "- **dev_changed**: \`$DEV_CHANGED\`"
+            echo "- **prod_changed**: \`$PROD_CHANGED\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup Terraform
+        if: steps.resolve.outputs.infra_changed == 'true'
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
 
-      - name: Download Terraform plan artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: infra-plan
-
-      - name: Apply approved Terraform plans
+      - name: Check Terraform formatting
+        if: steps.resolve.outputs.infra_changed == 'true'
         run: |
           chmod +x scripts/*.sh
-          if [ "${{ needs.infra-plan.outputs.prod_changed }}" = "true" ]; then
-            bash scripts/terraform-pipeline.sh apply prod
-          fi
-          if [ "${{ needs.infra-plan.outputs.dev_changed }}" = "true" ]; then
-            bash scripts/terraform-pipeline.sh apply dev
-          fi
+          bash scripts/terraform-pipeline.sh fmt
+
+      - name: Run Checkov IaC SAST (Marketplace checkov-action)
+        if: steps.resolve.outputs.infra_changed == 'true'
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          config_file: .checkov.yml
+          soft_fail: false
+
+  terraform-dev:
+    name: Terraform DEV
+    needs: detect-and-validate
+    if: needs.detect-and-validate.outputs.dev_changed == 'true'
+    uses: ./.github/workflows/_reusable-terraform-env.yml
+    with:
+      environment: dev
+      github_environment: prod-infra
+      aws_region: ${{ env.AWS_REGION }}
+      aws_role_arn: ${{ vars.AWS_PROD_INFRA_ROLE_ARN }}
+      terraform_version: ${{ env.TERRAFORM_VERSION }}
+      run_apply: ${{ github.event_name != 'pull_request' }}
+      notify_sns: true
+      sns_topic_arn: ${{ vars.SNS_INFRA_APPROVAL_TOPIC_ARN }}
+      approval_email: ${{ vars.APPROVAL_EMAIL }}
+      github_repository_override: ${{ vars.GITHUB_REPOSITORY_OVERRIDE }}
+      github_app_repository: ${{ vars.GITHUB_APP_REPOSITORY }}
+      service_desired_count: ${{ vars.DEV_SERVICE_DESIRED_COUNT }}
+      app_image_tag: ${{ vars.APP_IMAGE_TAG }}
+
+  terraform-prod:
+    name: Terraform PROD
+    needs: detect-and-validate
+    if: needs.detect-and-validate.outputs.prod_changed == 'true'
+    uses: ./.github/workflows/_reusable-terraform-env.yml
+    with:
+      environment: prod
+      github_environment: prod-infra
+      aws_region: ${{ env.AWS_REGION }}
+      aws_role_arn: ${{ vars.AWS_PROD_INFRA_ROLE_ARN }}
+      terraform_version: ${{ env.TERRAFORM_VERSION }}
+      run_apply: ${{ github.event_name != 'pull_request' }}
+      notify_sns: true
+      sns_topic_arn: ${{ vars.SNS_INFRA_APPROVAL_TOPIC_ARN }}
+      approval_email: ${{ vars.APPROVAL_EMAIL }}
+      github_repository_override: ${{ vars.GITHUB_REPOSITORY_OVERRIDE }}
+      github_app_repository: ${{ vars.GITHUB_APP_REPOSITORY }}
+      service_desired_count: ${{ vars.PROD_SERVICE_DESIRED_COUNT }}
+      app_image_tag: ${{ vars.APP_IMAGE_TAG }}
